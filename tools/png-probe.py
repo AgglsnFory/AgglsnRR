@@ -14,6 +14,11 @@
       用来判两件事：「天地留白一不一致」（量正文首末行）和
       「中缝线有没有贯穿」（贯穿 = 断口为 0）。
 
+    python tools/png-probe.py <图.png> --dominant x0:x1[@y0:y1] [--top 3]
+      众数配色：报出现最多的几种**具体色值**。
+      用来回答「用户设定的纸色/字色到底有没有真的画到页面上」——
+      均值会被文字拉偏，众数不会。
+
 输出：每条带在 y 范围内、指定 x 区间内的平均亮度 / 最暗像素 / 墨迹占比。
 「墨迹」= 亮度低于阈值的像素，用来判断「这里到底有没有字」。
 """
@@ -139,12 +144,42 @@ def row_profile(img, x0, x1, y0, y1, ink=170):
     return rows
 
 
+def dominant_colors(img, x0, x1, y0, y1, top=3):
+    """出现次数最多的几种颜色（精确 RGB 计数）。
+
+    「均值」会被文字拉偏，回答不了「这张纸到底是什么颜色」；
+    而纸色恰恰是「用户改了纸色、到底有没有真的画到页面上」的唯一硬证据 ——
+    页面九成以上的像素都是纸，所以众数就是它。
+
+    刻意**不做量化归并**：纸是大片纯色，抗锯齿只会污染文字边缘的少数像素，
+    精确计数反而能把纸的真实色值一字不差地报出来。
+    """
+    width, height, ch, px = img
+    x0, x1 = max(0, x0), min(width, x1)
+    y0, y1 = max(0, y0), min(height, y1)
+    counts = {}
+    n = 0
+    for y in range(y0, y1):
+        base = y * width * ch
+        for x in range(x0, x1):
+            i = base + x * ch
+            key = (px[i], px[i + 1], px[i + 2])
+            counts[key] = counts.get(key, 0) + 1
+            n += 1
+    if not n:
+        return None
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])[:top]
+    return n, ranked
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
     args = sys.argv[1:]
     path = args[0]
     profile = None
+    dominant = None
+    top = 3
     ink = 170
     min_ink = 1
     rest = []
@@ -153,6 +188,12 @@ def main():
         a = args[i]
         if a == "--profile":
             profile = args[i + 1]
+            i += 2
+        elif a == "--dominant":
+            dominant = args[i + 1]
+            i += 2
+        elif a == "--top":
+            top = int(args[i + 1])
             i += 2
         elif a == "--ink":
             ink = int(args[i + 1])
@@ -166,6 +207,23 @@ def main():
 
     img = load_png(path)
     print(f"{path}  {img[0]}x{img[1]}  channels={img[2]}")
+
+    if dominant is not None:
+        xs, ys = dominant.split("@") if "@" in dominant else (dominant, f"0:{img[1]}")
+        x0, x1 = (int(v) for v in xs.split(":"))
+        y0, y1 = (int(v) for v in ys.split(":"))
+        res = dominant_colors(img, x0, x1, y0, y1, top)
+        if res is None:
+            print(f"  x[{x0},{x1}) y[{y0},{y1})  （空范围）")
+            return
+        n, ranked = res
+        print(f"  众数配色 x[{x0},{x1}) y[{y0},{y1})  共 {n} 像素")
+        for (r, g, b), c in ranked:
+            print(
+                f"    #{r:02x}{g:02x}{b:02x}  rgb({r:3d},{g:3d},{b:3d})"
+                f"  {c * 100 / n:5.1f}%  ({c} 像素)"
+            )
+        return
 
     if profile is not None:
         xs, ys = profile.split("@") if "@" in profile else (profile, f"0:{img[1]}")

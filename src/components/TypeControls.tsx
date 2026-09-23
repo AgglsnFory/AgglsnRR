@@ -1,7 +1,20 @@
+import {
+  AA,
+  INK_TARGET,
+  PAPER_PRESETS,
+  contrastRatio,
+  effectiveInk,
+  gradeInk,
+  inkCandidates,
+  isDarkPaper,
+  judgePaper,
+  normHex,
+  shiftPaper,
+} from '../palette'
 import { FONT_FAMILIES, MEASURE_LABELS, THEME_LABELS, usePrefs } from '../prefs'
 import type { FontKey, ThemeName } from '../prefs'
 
-const THEME_ORDER: ThemeName[] = ['auto', 'light', 'dark', 'sepia', 'green']
+const THEME_ORDER: ThemeName[] = ['auto', 'light', 'dark', 'sepia', 'green', 'custom']
 const MEASURE_ORDER = ['full', 'medium', 'narrow'] as const
 
 function Slider({
@@ -39,8 +52,189 @@ function Slider({
   )
 }
 
+function ColorField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+}) {
+  return (
+    <label className="color-field">
+      <span className="color-field-label">{label}</span>
+      {/* 取色器本身藏在色块下面：原生 input[type=color] 在 Windows 上长得
+          跟这套界面完全不搭，但它的取色对话框好用、能吸屏幕上的颜色 —— 留着它，
+          只把它变成一个可以点的色块 */}
+      <span className="color-chip" style={{ background: value }}>
+        <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+      </span>
+      <code>{value.toUpperCase()}</code>
+    </label>
+  )
+}
+
+/**
+ * 自定义配色。
+ *
+ * 这个面板真正做的事不是「给你两个取色器」，而是**在你调背景的时候，
+ * 一直在旁边算这对配色行不行**：
+ *  - 预览卡里那段正文就是用你当前选的两个颜色渲染的，不是示意图；
+ *  - 对比度是现算的 WCAG 值，不是估的；
+ *  - 三条建议各自带着实测对比度，点一下即用；
+ *  - 如果这张纸**天生**做不到（中间调的灰配黑配白都上不去），直接说明并给一键救法。
+ */
+function CustomColors() {
+  const { prefs, update } = usePrefs()
+
+  const paper = normHex(prefs.paperColor)
+  const ink = effectiveInk(paper, prefs.inkColor, prefs.inkAuto)
+  const ratio = contrastRatio(ink, paper)
+  const grade = gradeInk(ratio)
+  const candidates = inkCandidates(paper)
+  const darkPaper = isDarkPaper(paper)
+  // 先判纸，再判这对配色 —— 中间调的灰「能过 AA 但到不了建议水准」，
+  // 只看当前配色的话它会被判为合格而一声不吭（实测 #808080 上限 5.3:1）
+  const paperVerdict = judgePaper(paper)
+  const paperPreset = PAPER_PRESETS.find((p) => p.hex === paper)
+
+  return (
+    <div className="custom-colors">
+      <div className="field">
+        <label>
+          纸色预设
+          <b>{paperPreset?.label ?? '自定义'}</b>
+        </label>
+        <div className="paper-presets">
+          {PAPER_PRESETS.map((p) => (
+            <button
+              key={p.hex}
+              className="paper-dot"
+              style={{ background: p.hex }}
+              data-on={p.hex === paper}
+              title={`${p.label} ${p.hex.toUpperCase()}`}
+              onClick={() => update({ paperColor: p.hex })}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="field">
+        <label>取色</label>
+        <div className="color-fields">
+          <ColorField
+            label="纸色"
+            value={paper}
+            // 只改纸色，字色交给自动档 ——
+            // 这就是「调背景时自动给出文字颜色」的那一步
+            onChange={(v) => update({ paperColor: normHex(v, paper) })}
+          />
+          <ColorField
+            label="字色"
+            value={ink}
+            // 手挑字色 = 要自己说了算，所以顺手关掉自动档。
+            // 反之如果自动还开着，改一次纸色就把手动选择冲掉，两边会互相打架
+            onChange={(v) => update({ inkColor: normHex(v, ink), inkAuto: false })}
+          />
+        </div>
+        <button
+          className="ink-auto"
+          data-on={prefs.inkAuto}
+          onClick={() => update({ inkAuto: !prefs.inkAuto })}
+        >
+          <span className="ink-auto-dot" aria-hidden />
+          自动配字色
+          <em>{prefs.inkAuto ? '跟着纸色走' : '已手动'}</em>
+        </button>
+      </div>
+
+      <div className="field">
+        <label>
+          预览
+          <b data-level={grade.level}>
+            {ratio.toFixed(1)}:1 · {grade.label}
+          </b>
+        </label>
+        <div className="ink-preview" style={{ background: paper, color: ink }}>
+          <p>
+            夜色渐深，她合上书，把信按原来的折痕折好——那个位置，她一伸手就能碰到。
+          </p>
+        </div>
+      </div>
+
+      <div className="field">
+        <label>字色建议</label>
+        <div className="ink-candidates">
+          {candidates.map((c) => (
+            <button
+              key={c.key}
+              className="ink-cand"
+              style={{ background: paper, color: c.hex }}
+              data-on={ink === c.hex}
+              data-flag={c.key === 'rec' && !grade.ok ? 'fix' : undefined}
+              title={c.hint}
+              onClick={() => update({ inkColor: c.hex, inkAuto: false })}
+            >
+              <span className="ink-cand-name">{c.label}</span>
+              <span className="ink-cand-ratio">{c.ratio.toFixed(1)}:1</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {paperVerdict.level === 'impossible' ? (
+        <p className="ink-warn">
+          <b>这张纸天生做不到。</b>
+          中间调的纸配黑字或白字最多只有 {paperVerdict.ceiling.toFixed(1)}:1，怎么调字色都过不了
+          AA 的 {AA}:1。把纸调浅或调深就好了。
+          <span className="ink-warn-actions">
+            <button onClick={() => update({ paperColor: shiftPaper(paper, 0.22) })}>
+              调浅一档
+            </button>
+            <button onClick={() => update({ paperColor: shiftPaper(paper, -0.22) })}>
+              调深一档
+            </button>
+          </span>
+        </p>
+      ) : paperVerdict.level === 'tight' ? (
+        <p className="ink-warn" data-level="tight">
+          <b>这张纸偏中间调。</b>
+          最多只能到 {paperVerdict.ceiling.toFixed(1)}:1 —— 已用到上限（现在 {ratio.toFixed(1)}
+          :1），比建议的 {INK_TARGET}:1 低。读是能读，但把纸调浅或调深会舒服不少。
+          <span className="ink-warn-actions">
+            <button onClick={() => update({ paperColor: shiftPaper(paper, 0.22) })}>
+              调浅一档
+            </button>
+            <button onClick={() => update({ paperColor: shiftPaper(paper, -0.22) })}>
+              调深一档
+            </button>
+          </span>
+        </p>
+      ) : !grade.ok ? (
+        <p className="ink-warn" data-level="weak">
+          当前字色只有 {ratio.toFixed(1)}:1，长时间读会累。这张纸能做到{' '}
+          {paperVerdict.ceiling.toFixed(1)}:1，点上面的「推荐」（目标 {INK_TARGET}:1）即可。
+        </p>
+      ) : !prefs.inkAuto ? (
+        <p className="ink-hint">已改为手动配色，换纸色时字色不会跟着变。</p>
+      ) : (
+        <p className="ink-hint">
+          字色跟着纸色走：换纸色就自动配一次，方向按纸的明暗来（现在是
+          {darkPaper ? '深纸配浅字' : '浅纸配深字'}）。
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function TypeControls() {
   const { prefs, update } = usePrefs()
+
+  // 主题色板里「自定义」那一格直接画用户当前的配色，
+  // 让人不用点进去就知道自己那对颜色长什么样
+  const customPaper = normHex(prefs.paperColor)
+  const customInk = effectiveInk(customPaper, prefs.inkColor, prefs.inkAuto)
 
   return (
     <>
@@ -57,11 +251,20 @@ export default function TypeControls() {
               data-swatch={t}
               data-on={prefs.theme === t}
               title={THEME_LABELS[t]}
+              style={
+                t === 'custom'
+                  ? {
+                      background: `linear-gradient(135deg, ${customPaper} 0 46%, ${customInk} 54% 100%)`,
+                    }
+                  : undefined
+              }
               onClick={() => update({ theme: t })}
             />
           ))}
         </div>
       </div>
+
+      {prefs.theme === 'custom' && <CustomColors />}
 
       <div className="field">
         <label>阅读方式</label>

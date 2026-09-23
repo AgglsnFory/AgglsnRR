@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>排版面板实测 · 书架</title>
+    <script>
+      // 这一页在**纯浏览器**里跑，没有 Tauri 后端。
+      // 先塞一个空的 invoke，否则设置读写会抛一堆未处理的 rejection 把控制台刷满 ——
+      // 那本来也不算被测对象：这里要验的是 React 的交互，不是 Tauri 的命令。
+      window.__TAURI_INTERNALS__ = { invoke: async () => ({}) }
+    </script>
+  </head>
+  <body>
+    <!--
+      排版抽屉的**真组件**实测页（挂的是 src/components/TypeControls.tsx 本体）。
+
+      为什么值得单独存在：自定义配色最关键的一条是「改背景时字色自动跟随、
+      对比度与三条建议当场重算」—— 那是 React 的渲染行为。
+      design/probe 走的是 foliate + 原生 DOM，压根不经过组件，验不到它；
+      而在真机上验又得先装书、还要人盯着看。所以把组件单独挂起来，
+      让 CDP 去点真按钮、读真 DOM。
+    -->
+    <div id="root"></div>
+    <style>
+      body {
+        margin: 0;
+        padding: 18px 0;
+        background: #ececed;
+      }
+      #root .drawer {
+        /* .drawer 在真机上是绝对定位的浮层；这里让它正常占位，好整页截图 */
+        position: static;
+        margin: 0 auto;
+        height: 1080px;
+        border-radius: 10px;
+        border-left: none;
+        box-shadow:
+          0 2px 6px rgba(0, 0, 0, 0.12),
+          0 22px 60px rgba(0, 0, 0, 0.26);
+      }
+      #root .drawer-body {
+        overflow: visible;
+      }
+    </style>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

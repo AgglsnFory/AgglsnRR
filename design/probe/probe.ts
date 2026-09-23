@@ -16,7 +16,21 @@
 import '../../src/styles.css'
 import { MEASURE_CHARS, computeFrame, opticalTopPad } from '../../src/readers/bookFrame'
 import { applyFoliateLayout } from '../../src/readers/applyFoliateLayout'
-import { DEFAULT_PREFS, type Prefs } from '../../src/prefs'
+import {
+  INK_SOFT,
+  INK_TARGET,
+  PAPER_PRESETS,
+  contrastRatio,
+  gradeInk,
+  inkCandidates,
+  isDarkPaper,
+  judgePaper,
+  maxContrast,
+  normHex,
+  readerColorVars,
+  suggestInk,
+} from '../../src/palette'
+import { DEFAULT_PREFS, cssVar, readerColors, type Prefs } from '../../src/prefs'
 
 const report = document.getElementById('report') as HTMLPreElement
 const lines: string[] = []
@@ -72,6 +86,17 @@ async function main() {
   if (measureQ === 'full' || measureQ === 'medium' || measureQ === 'narrow') {
     prefs.measure = measureQ
   }
+
+  // 自定义配色：?c=%23f4ecd8 指定纸色，字色走**同一套**自动推导
+  // —— 探针页不许自己另算一遍颜色，否则又变成"验一个不存在的界面"
+  const customPaper = q.get('c') ? normHex(q.get('c')!, '') : ''
+  if (customPaper) {
+    prefs.theme = 'custom'
+    prefs.paperColor = customPaper
+    prefs.inkAuto = true
+  }
+  // ?c2= 用来验「书已打开后再换热纸色」这条最容易出错的路径（见文件末尾）
+  const switchPaper = q.get('c2') ? normHex(q.get('c2')!, '') : ''
 
   // 等两帧再量：vite 注入的 styles.css 与 pin 之后的重排都要落定，
   // 否则量到的是没样式的中间态（实测踩过，量出来是 500×450 这种假尺寸）
@@ -159,6 +184,87 @@ async function main() {
     }
   }
 
+  // ---- 配色：内置基线 / 自动配字色 / 中间调天花板 ----
+  // 这一段是**纯数学 + 读 CSS 令牌**，不依赖渲染；
+  // 自定义配色要在它之后才生效，否则内联变量会污染"内置主题基线"的读数。
+  say('—— 自定义配色（WCAG 2.1 对比度）——')
+  const root = document.documentElement
+  const keepTheme = root.dataset.theme ?? 'light'
+  say('内置主题基线（现读 styles.css 的 --reader-bg / --reader-fg，现算）：')
+  for (const t of ['light', 'dark', 'sepia', 'green'] as const) {
+    root.dataset.theme = t
+    const p = cssVar('--reader-bg')
+    const i = cssVar('--reader-fg')
+    const r = contrastRatio(i, p)
+    say(`  ${t.padEnd(6)} ${p} / ${i} → ${r.toFixed(2)}:1  ${gradeInk(r).label}`)
+  }
+  root.dataset.theme = keepTheme
+
+  say(`预设纸色 → 自动配字色（目标 ${INK_TARGET}:1）：`)
+  let presetFail = 0
+  for (const p of PAPER_PRESETS) {
+    const ink = suggestInk(p.hex)
+    const r = contrastRatio(ink, p.hex)
+    const ceil = maxContrast(p.hex)
+    const bad = ceil >= INK_SOFT && r < INK_SOFT
+    if (bad) presetFail += 1
+    say(
+      `  ${p.label} ${p.hex} → ${ink}  ${r.toFixed(2)}:1` +
+        `  该纸上限 ${ceil.toFixed(1)}:1  ${bad ? '❌ 达标失败' : '✅'}`,
+    )
+  }
+  say(
+    presetFail === 0
+      ? `✅ ${PAPER_PRESETS.length} 个预设全部达到 AAA（${INK_SOFT}:1）以上`
+      : `❌ 有 ${presetFail} 个预设没达标`,
+  )
+
+  // 对标：苹果 iBooks 的羊皮纸是人工调过的成品，我们的算法对同一张纸
+  // 应该落到它附近 —— 落在附近说明"继承纸色色相"这条规则是对的，
+  // 落成纯黑就说明算法丢掉了纸的温度
+  const APPLE = { paper: '#f4ecd8', ink: '#4a3f35' }
+  const ourSepia = suggestInk(APPLE.paper)
+  say(
+    `对标 iBooks 羊皮纸：它的成品 ${APPLE.paper}/${APPLE.ink} = ` +
+      `${contrastRatio(APPLE.ink, APPLE.paper).toFixed(2)}:1；` +
+      `本算法给出 ${ourSepia} = ${contrastRatio(ourSepia, APPLE.paper).toFixed(2)}:1`,
+  )
+
+  // 对抗用例：中间调的灰配黑配白都上不去，这是纸的天花板，
+  // 界面必须能识别出来并劝用户换纸，而不是反复推同一个烂建议
+  say('对抗用例（纸色本身就做不到的，要能识别出来）：')
+  for (const c of ['#808080', '#8a8a8a', '#c8102e', '#fdfdfd', '#0b1020']) {
+    const v = judgePaper(c)
+    const ink = suggestInk(c)
+    const r = contrastRatio(ink, c)
+    const tag =
+      v.level === 'impossible'
+        ? '⚠️ 连 AA 都过不了 → 界面应劝退换纸'
+        : v.level === 'tight'
+          ? '⚠️ 能过 AA 但到不了建议水准 → 界面必须提示"已用到上限"'
+          : `${v.level} ✅`
+    say(`  ${c}  建议 ${ink} ${r.toFixed(2)}:1  上限 ${v.ceiling.toFixed(1)}:1  [${tag}]`)
+  }
+
+  // 三条建议之间的差别要真的拉开，否则用户点哪个都一样
+  const cands = inkCandidates('#f4ecd8')
+  say(
+    `建议三档（米黄纸）：${cands.map((c) => `${c.label} ${c.hex} ${c.ratio.toFixed(2)}:1`).join('  |  ')}`,
+  )
+
+  // ---- 自定义配色落地（放到最后，免得内联变量污染上面的基线读数）----
+  if (customPaper) {
+    const { paper, ink } = readerColors(prefs)
+    root.dataset.theme = isDarkPaper(paper) ? 'dark' : 'light'
+    for (const [k, v] of Object.entries(readerColorVars(paper, ink))) {
+      root.style.setProperty(k, v)
+    }
+    say(
+      `自定义配色已应用：纸 ${paper} → 字 ${ink}（${contrastRatio(ink, paper).toFixed(2)}:1）` +
+        `  底座 data-theme=${root.dataset.theme}`,
+    )
+  }
+
   // ---- 打开真书 ----
   const buf = await lim(fetch('./sample.epub').then((r) => r.arrayBuffer()), 8000, 'fetch epub')
   say(`epub 载入 ${(buf.byteLength / 1024).toFixed(1)} KB`)
@@ -208,6 +314,21 @@ async function main() {
     say(`      padding=${cs.padding}`)
   }
   if (bodyBox) say(`body: ${Math.round(bodyBox.width)}×${Math.round(bodyBox.height)}`)
+
+  // 自定义配色在**真渲染**里落没落下来：书页 body 的颜色与壳层的颜色都要对上，
+  // 光看变量定义了不算数 —— foliate 是子组件，effect 比 App 早跑，
+  // 「变量写对了但书页还是旧色」正是这条链路最容易出的错
+  if (customPaper) {
+    const readerEl = document.querySelector('.reader') as HTMLElement | null
+    const shellBg = readerEl ? getComputedStyle(readerEl).backgroundColor : '(无 .reader)'
+    const bodyBg = doc ? doc.defaultView!.getComputedStyle(doc.body).backgroundColor : '(无 body)'
+    const bodyFg = doc ? doc.defaultView!.getComputedStyle(doc.body).color : '(无 body)'
+    const want = normHex(prefs.paperColor)
+    say(`自定义配色落地检查（设定纸色 ${want}）：`)
+    say(`  .reader 背景 = ${shellBg}`)
+    say(`  书页 body 背景 = ${bodyBg}   字色 = ${bodyFg}`)
+    say(`  装订线 --spine-line=${cssVar('--spine-line')}   --spine-ink=${cssVar('--spine-ink')}`)
+  }
 
   // ---- 真渲染实测：从字形的实际落点反推列宽与中缝 ----
   // 上面那些都是「按源码推出来的应该」，这一段量的是「屏幕上真的落成了什么」。
@@ -418,6 +539,29 @@ async function main() {
     say('⚠️ init(undefined) 竟然没抛错 —— 前提变了，需要复核')
   } catch (e) {
     say(`✅ init(undefined) 确实抛错：${(e as Error).message.slice(0, 72)}`)
+  }
+
+  // ---- 换热纸色：模拟用户拖动取色器（**不重新加载书页**）----
+  // 这一测针对一个已确认的库行为：foliate 在 iframe load 时把
+  // `docBackground` 抓走存起来（paginator.js:253），随后把 body 背景清成 none，
+  // 改成由它自己的 #background 层来画。而 setStyles() 只重画那一层、
+  // **不会**重新抓背景（paginator.js:1146-1149 传的还是那个旧的 docBackground）。
+  // 结果就是：改了纸色，书页仍然刷成旧色。
+  // 唯一的活口是它读的 `--theme-bg-color`（paginator.js:675）—— 每次都是现读的。
+  if (switchPaper) {
+    say(`—— 热切换纸色：${prefs.paperColor} → ${switchPaper}（不重载书页）——`)
+    prefs.paperColor = switchPaper
+    const { paper, ink } = readerColors(prefs)
+    root.dataset.theme = isDarkPaper(paper) ? 'dark' : 'light'
+    for (const [k, v] of Object.entries(readerColorVars(paper, ink))) {
+      root.style.setProperty(k, v)
+    }
+    applyFoliateLayout(view.renderer, prefs, frame)
+    await new Promise((r) => setTimeout(r, 700))
+    const d2 = renderer.getContents?.()[0]?.doc
+    say(`  重注样式后，书页 body 背景 = ${d2 ? d2.defaultView!.getComputedStyle(d2.body).backgroundColor : '?'}`)
+    say(`  --theme-bg-color = ${d2 ? d2.defaultView!.getComputedStyle(d2.documentElement).getPropertyValue('--theme-bg-color').trim() || '(未设置)' : '?'}`)
+    say(`  → 最终**画出来**的纸色看截图的众数配色（png-probe --dominant）`)
   }
 
   document.title = 'probe-done'

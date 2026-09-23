@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { Book } from './api'
 import { api, isReadable } from './api'
@@ -7,12 +7,16 @@ import SettingsPanel from './components/SettingsPanel'
 import Sidebar from './components/Sidebar'
 import type { Tab } from './components/Sidebar'
 import TitleBar from './components/TitleBar'
-import { usePrefs, useResolvedTheme } from './prefs'
+import { readerColorVars } from './palette'
+import { readerColors, usePrefs, useResolvedTheme } from './prefs'
 import ReaderView from './views/ReaderView'
+
+/** 自定义配色要覆盖的那几个变量（取值无关，只为拿到键名） */
+const READER_VAR_KEYS = Object.keys(readerColorVars('#ffffff', '#000000'))
 
 export default function App() {
   const { prefs } = usePrefs()
-  const theme = useResolvedTheme(prefs.theme)
+  const theme = useResolvedTheme(prefs.theme, prefs.paperColor)
 
   const [books, setBooks] = useState<Book[]>([])
   const [dirs, setDirs] = useState<string[]>([])
@@ -23,9 +27,34 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [bootError, setBootError] = useState<string | null>(null)
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-  }, [theme])
+  /**
+   * 自定义配色：阅读区那几个变量以内联 CSS 变量写在 <html> 上。
+   *
+   * 「自定义」故意**不**做成第六个 [data-theme] 块 —— 整套应用配色有几十个令牌
+   * （侧栏、设置面板、边框、强调色…），再抄一份必然跟其它主题漂移。
+   * 它只按纸色明暗借 light / dark 当底座，再用内联变量盖住阅读区那四个
+   * —— 内联优先级高于选择器，正好压住底座，不用打补丁。
+   *
+   * 用 layout effect（而非 useEffect）是为了在**绘制前**落定：
+   * 否则拖动取色器时纸张会闪一帧上一次的颜色。
+   *
+   * 注意书页内部（foliate 的 iframe）不靠这里生效 —— 它由 readerColors() 直接
+   * 从 prefs 推导，因为子组件的 effect 比这里早跑，读 DOM 会读到上一轮的值。
+   */
+  const readerVars = useMemo(() => {
+    if (prefs.theme !== 'custom') return null
+    const { paper, ink } = readerColors(prefs)
+    return readerColorVars(paper, ink)
+  }, [prefs])
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = theme
+    for (const key of READER_VAR_KEYS) root.style.removeProperty(key)
+    if (readerVars) {
+      for (const [key, value] of Object.entries(readerVars)) root.style.setProperty(key, value)
+    }
+  }, [theme, readerVars])
 
   const notify = useCallback((message: string) => {
     setToast(message)

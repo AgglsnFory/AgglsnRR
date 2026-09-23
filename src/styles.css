@@ -1502,6 +1502,273 @@ select {
   background: #dfead9;
 }
 
+/* 「自定义」那一格直接画用户当前的配色（真正的色值由组件内联给出），
+   这里只留一个兜底渐变，免得没有内联样式时它是一片白 */
+.swatch[data-swatch='custom'] {
+  background: linear-gradient(135deg, #f4ecd8 0 46%, #4a3f35 54% 100%);
+}
+
+/* ---------- 自定义配色 ---------- */
+
+/* 缩进 + 一道竖线：它是「主题」这一项的展开，不是并列的第七个设置 */
+.custom-colors {
+  margin: 0 0 4px 11px;
+  padding-left: 11px;
+  border-left: 2px solid var(--border-strong);
+}
+
+.custom-colors > .field:first-child {
+  border-top: none;
+}
+
+/* 等分网格，不用 flex + 固定尺寸：
+   8 个色块要在一行里排开，用 flex 就得赌「可用宽度 ≥ 8×24 + 7×gap」，
+   抽屉一改宽、或者哪天真加了第 9 个预设，就会静默换行把面板顶下去。
+   用 grid 则无论可用宽度多少都恒为一行，尺寸自己分。 */
+.paper-presets {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+
+.paper-dot {
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.paper-dot:hover {
+  transform: scale(1.08);
+}
+
+.paper-dot[data-on='true'] {
+  box-shadow:
+    0 0 0 2px var(--group-bg),
+    0 0 0 4px var(--accent);
+}
+
+.color-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 选择器要压过 `.field label`（0,1,1），所以写成两段 */
+.field .color-field {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.color-field-label {
+  width: 30px;
+  flex: none;
+}
+
+/* 原生取色器在 Windows 上长得跟这套界面完全不搭，但它的取色对话框好用、
+   还能吸屏幕上的颜色 —— 所以留着它，只把它压成一个能点的色块 */
+.color-chip {
+  position: relative;
+  width: 34px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.color-chip input[type='color'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.field .color-field code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ink-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 11px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--seg-bg);
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.ink-auto em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.ink-auto-dot {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.16s ease;
+}
+
+.ink-auto-dot::after {
+  content: '';
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease;
+}
+
+.ink-auto[data-on='true'] {
+  border-color: var(--accent);
+}
+
+.ink-auto[data-on='true'] .ink-auto-dot {
+  background: var(--accent);
+}
+
+.ink-auto[data-on='true'] .ink-auto-dot::after {
+  transform: translateX(11px);
+  background: #fff;
+}
+
+/* 预览卡：形状归主题管，颜色一个字都不掺 —— 
+   否则它就不是「你将得到的那张纸」了 */
+.ink-preview {
+  padding: 13px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.ink-preview p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.9;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.ink-candidates {
+  display: flex;
+  gap: 8px;
+}
+
+/* 三颗建议本身就是预览 —— 用「候选字色」画在「当前纸色」上 */
+.ink-cand {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 9px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.ink-cand:hover {
+  transform: translateY(-1px);
+}
+
+.ink-cand[data-on='true'] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* 当前配色不合格时，把「推荐」标成「点我」 */
+.ink-cand[data-flag='fix'] {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.ink-cand-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ink-cand-ratio {
+  font-size: 11px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.field label b[data-level='bad'],
+.field label b[data-level='weak'] {
+  text-decoration: underline dotted var(--fg-faint);
+  text-underline-offset: 3px;
+}
+
+.ink-warn {
+  margin: 10px 0 2px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.ink-warn[data-level='tight'],
+.ink-warn[data-level='weak'] {
+  border-left-color: var(--fg-faint);
+  background: var(--hover);
+  color: var(--fg-muted);
+}
+
+.ink-warn-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.ink-warn-actions button {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--group-bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.ink-hint {
+  margin: 9px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--fg-faint);
+}
+
 input[type='range'] {
   width: 100%;
   height: 20px;

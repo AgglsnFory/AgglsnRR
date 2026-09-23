@@ -499,9 +499,15 @@
                     <div class="swatches">
                       <button class="swatch" data-swatch="auto" title="跟随系统"></button>
                       <button class="swatch" data-swatch="light" title="日间"></button>
-                      <button class="swatch" data-swatch="sepia" title="米黄"></button>
-                      <button class="swatch" data-swatch="gray" title="灰调"></button>
                       <button class="swatch" data-swatch="dark" title="夜间"></button>
+                      <button class="swatch" data-swatch="sepia" title="羊皮纸"></button>
+                      <button class="swatch" data-swatch="green" title="豆沙绿"></button>
+                      <button
+                        class="swatch"
+                        data-swatch="custom"
+                        title="自定义"
+                        style="background: linear-gradient(135deg, #f4ecd8 0 46%, #443e2e 54% 100%)"
+                      ></button>
                     </div>
                   </div>
                   <div class="field">
@@ -630,6 +636,237 @@
                     <p>后来她再想起那个晚上，记得的都不是话，而是声音：窗外偶尔过一辆车，轮胎碾过积水的路面，唰的一声由远及近，又由近及远。她把那一声在脑子里放了好几遍，像在确认一段录音到底存好了没有。</p>
                     <p>第二天雨停了，天光从百叶窗的缝里一条一条斜进来，落在地板上，像被谁裁开又重新摆整齐的东西。她把窗推开，风带着潮气涌进来，把桌上的信纸吹起一角，又轻轻落回去。</p>
                     <p>楼下的早餐摊已经支起来了，蒸汽在冷空气里散得很慢。老板娘看见她，隔着马路喊了一句什么，被早班公交的引擎声盖过去，只留下一个上扬的尾音。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap">
+        ⑦ 自定义配色 <span class="hint">— 纸色与字色自己调。换纸色时字色自动配一次（保留纸的色相、只压饱和度），
+        并当场给出对比度、评级与三条建议 —— 预览卡里那段正文就是用当前这两个颜色渲染的，不是示意图</span>
+      </p>
+      <!-- 纸色/字色是**内联**写死的：真机上由 App 从 prefs 导出成 CSS 变量挂在 <html> 上
+           （见 palette.readerColorVars），样张没法执行那一步，就把结果直接摆出来。
+           装订线的两道变量也一起给，好看出「线跟着字色走」这件事 -->
+      <div
+        class="win"
+        style="
+          height: 860px;
+          --spine-line: color-mix(in srgb, #443e2e 14%, transparent);
+          --spine-ink: color-mix(in srgb, #443e2e 7%, transparent);
+        "
+      >
+        <div class="reader" data-chrome="off" style="background: #f4ecd8; color: #443e2e">
+          <header class="titlebar" data-surface="desk" data-hidden="true">
+            <div class="titlebar-title">活着 · 余华</div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <div class="book-frame" style="width: 1120px; background: #f4ecd8">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。旧钟的秒针卡了一下，又继续往前走，好像刚才那一瞬的犹豫从未发生过。有些东西一旦被看见，就再也没法当作没有看见过。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。她把信折回原来的形状，沿着早已存在的折痕，一次也没有折错。</p>
+                    <p>雨落在铁皮雨棚上，声音密而匀，久到会以为时间本身也睡着了。她想起很多年前的那个夏天，蝉声把人声都盖住了，所有人都在大声说话，却谁也没听见谁。</p>
+                    <p>走廊上挂着的照片一年比一年黄，照片里的人却一年比一年年轻。城市在夜里会换一副面目，白日里那些体面的轮廓都软下来，变成一片模糊的光。远处的江面上有船经过，汽笛声绕过楼群才传到这里，已经变得又低又长。</p>
+                    <p>她想，如果此刻有人从窗外望进来，大概只会看见一盏灯、一个人的背影，和桌上摊开的一半信纸。真正难的不是把话说完，而是在说之前先承认自己一直想说什么。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="drawer">
+              <div class="drawer-head">
+                <span>排版</span>
+                <button class="tb-btn">收起</button>
+              </div>
+              <div class="drawer-body">
+                <div class="group">
+                  <div class="field">
+                    <label>主题<b>自定义</b></label>
+                    <div class="swatches">
+                      <button class="swatch" data-swatch="auto" title="跟随系统"></button>
+                      <button class="swatch" data-swatch="light" title="日间"></button>
+                      <button class="swatch" data-swatch="dark" title="夜间"></button>
+                      <button class="swatch" data-swatch="sepia" title="羊皮纸"></button>
+                      <button class="swatch" data-swatch="green" title="豆沙绿"></button>
+                      <button
+                        class="swatch"
+                        data-swatch="custom"
+                        data-on="true"
+                        title="自定义"
+                        style="background: linear-gradient(135deg, #f4ecd8 0 46%, #443e2e 54% 100%)"
+                      ></button>
+                    </div>
+                  </div>
+
+                  <div class="custom-colors">
+                    <div class="field">
+                      <label>纸色预设<b>米黄</b></label>
+                      <div class="paper-presets">
+                        <button class="paper-dot" style="background: #ffffff" title="纸白 #FFFFFF"></button>
+                        <button class="paper-dot" style="background: #f6f3ec" title="象牙 #F6F3EC"></button>
+                        <button class="paper-dot" style="background: #f4ecd8" data-on="true" title="米黄 #F4ECD8"></button>
+                        <button class="paper-dot" style="background: #e8dcc4" title="牛皮 #E8DCC4"></button>
+                        <button class="paper-dot" style="background: #dfead9" title="豆沙绿 #DFEAD9"></button>
+                        <button class="paper-dot" style="background: #e3ebf2" title="雾蓝 #E3EBF2"></button>
+                        <button class="paper-dot" style="background: #1f2226" title="深灰 #1F2226"></button>
+                        <button class="paper-dot" style="background: #000000" title="纯黑 #000000"></button>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>取色</label>
+                      <div class="color-fields">
+                        <label class="color-field">
+                          <span class="color-field-label">纸色</span>
+                          <span class="color-chip" style="background: #f4ecd8"></span>
+                          <code>#F4ECD8</code>
+                        </label>
+                        <label class="color-field">
+                          <span class="color-field-label">字色</span>
+                          <span class="color-chip" style="background: #443e2e"></span>
+                          <code>#443E2E</code>
+                        </label>
+                      </div>
+                      <button class="ink-auto" data-on="true">
+                        <span class="ink-auto-dot" aria-hidden></span>
+                        自动配字色
+                        <em>跟着纸色走</em>
+                      </button>
+                    </div>
+
+                    <div class="field">
+                      <label>预览<b data-level="AAA">9.0:1 · 优 · AAA</b></label>
+                      <div class="ink-preview" style="background: #f4ecd8; color: #443e2e">
+                        <p>夜色渐深，她合上书，把信按原来的折痕折好——那个位置，她一伸手就能碰到。</p>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>字色建议</label>
+                      <div class="ink-candidates">
+                        <button class="ink-cand" style="background: #f4ecd8; color: #443e2e" data-on="true" title="目标 9:1，与内置主题同一水准">
+                          <span class="ink-cand-name">推荐</span>
+                          <span class="ink-cand-ratio">9.0:1</span>
+                        </button>
+                        <button class="ink-cand" style="background: #f4ecd8; color: #544d39" title="贴着 AAA 7:1，久读不刺眼">
+                          <span class="ink-cand-name">柔和</span>
+                          <span class="ink-cand-ratio">7.1:1</span>
+                        </button>
+                        <button class="ink-cand" style="background: #f4ecd8; color: #000000" title="最高对比，锐利但偏硬">
+                          <span class="ink-cand-name">最清晰</span>
+                          <span class="ink-cand-ratio">17.8:1</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <p class="ink-hint">
+                      字色跟着纸色走：换纸色就自动配一次，方向按纸的明暗来（现在是浅纸配深字）。
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap">
+        ⑧ 中间调的纸会被劝退 <span class="hint">— #808080 配黑配白最多只有 5.3:1，任何字色都到不了建议的 9:1。
+        这种纸不推建议色，而是直说「已用到上限」并给一键调浅/调深 ——
+        只看「当前这对配色合不合格」的话，它会被判为合格而一声不吭</span>
+      </p>
+      <div
+        class="win short"
+        style="
+          height: 660px;
+          --spine-line: color-mix(in srgb, #000000 14%, transparent);
+          --spine-ink: color-mix(in srgb, #000000 7%, transparent);
+        "
+      >
+        <div class="reader" data-chrome="off" style="background: #808080; color: #000000">
+          <header class="titlebar" data-surface="desk" data-hidden="true">
+            <div class="titlebar-title">活着 · 余华</div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <div class="book-frame" style="width: 1120px; background: #808080">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="drawer">
+              <div class="drawer-head">
+                <span>排版</span>
+                <button class="tb-btn">收起</button>
+              </div>
+              <div class="drawer-body">
+                <div class="group">
+                  <div class="custom-colors" style="border-left-color: transparent; margin-left: 0; padding-left: 0">
+                    <div class="field">
+                      <label>取色</label>
+                      <div class="color-fields">
+                        <label class="color-field">
+                          <span class="color-field-label">纸色</span>
+                          <span class="color-chip" style="background: #808080"></span>
+                          <code>#808080</code>
+                        </label>
+                        <label class="color-field">
+                          <span class="color-field-label">字色</span>
+                          <span class="color-chip" style="background: #000000"></span>
+                          <code>#000000</code>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>预览<b data-level="AA">5.3:1 · 良 · AA</b></label>
+                      <div class="ink-preview" style="background: #808080; color: #000000">
+                        <p>夜色渐深，她合上书，把信按原来的折痕折好——那个位置，她一伸手就能碰到。</p>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label>字色建议</label>
+                      <!-- 三档在这里会塌成同一个值（都已触顶），inkCandidates 会去重，
+                           所以只剩一颗 —— 这张纸确实只有这一个选择 -->
+                      <div class="ink-candidates">
+                        <button class="ink-cand" style="background: #808080; color: #000000" data-on="true" title="已到这张纸的上限">
+                          <span class="ink-cand-name">推荐</span>
+                          <span class="ink-cand-ratio">5.3:1</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <p class="ink-warn" data-level="tight">
+                      <b>这张纸偏中间调。</b>
+                      最多只能到 5.3:1 —— 已用到上限（现在 5.3:1），比建议的 9:1 低。读是能读，但把纸调浅或调深会舒服不少。
+                      <span class="ink-warn-actions">
+                        <button>调浅一档</button>
+                        <button>调深一档</button>
+                      </span>
+                    </p>
                   </div>
                 </div>
               </div>

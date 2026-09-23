@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api'
+import { isDarkPaper, normHex, effectiveInk, suggestInk } from './palette'
 import type { MeasureKey } from './readers/bookFrame'
 
-export type ThemeName = 'auto' | 'light' | 'dark' | 'sepia' | 'green'
+export type ThemeName = 'auto' | 'light' | 'dark' | 'sepia' | 'green' | 'custom'
 export type FontKey = 'song' | 'hei' | 'kai' | 'mono'
 export type ReaderMode = 'paginated' | 'scrolled'
 
@@ -25,6 +26,21 @@ export interface Prefs {
    * 具体字号见 bookFrame.MEASURE_CHARS。
    */
   measure: MeasureKey
+  /**
+   * 自定义配色的纸色（hex）。
+   *
+   * ⚠️ 这三个字段必须是**扁平的字符串/布尔**，不能做成 { paper, ink } 嵌套对象 ——
+   * `update()` 用 `String(v)` 落库，对象会被存成 "[object Object]"，
+   * 回读时整份设置就废了。算法上的分组放在 palette.ts，存储上保持扁平。
+   */
+  paperColor: string
+  /** 自定义配色的字色（hex，仅 inkAuto 关闭时生效） */
+  inkColor: string
+  /**
+   * 字色是否跟随纸色自动推导。默认开。
+   * 用户在取色器里手挑字色会把它关掉 —— 开了自动还让手动改，两边会互相打架。
+   */
+  inkAuto: boolean
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -42,6 +58,12 @@ export const DEFAULT_PREFS: Prefs = {
   spread: true,
   // 默认满宽 —— 与加这个档位之前的行为完全一致，不给老用户惊喜
   measure: 'full',
+  // 自定义配色的初值：米黄纸 + 它对应的深棕字。
+  // 就算用户从没进过自定义，这两个值也得是「已配好的一对」，
+  // 免得一切过去先看到一双难看的配色
+  paperColor: '#ffffff',
+  inkColor: suggestInk('#ffffff'),
+  inkAuto: true,
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {
@@ -74,19 +96,50 @@ export function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
+/**
+ * 阅读区**真正**要用的纸色与字色。
+ *
+ * 抽出来是必须的：`applyFoliateLayout` 是**子组件**，它的 effect 比 App 的早跑。
+ * 如果它去读 documentElement 上的 CSS 变量，自定义配色这一轮读到的是上一次的值
+ * —— 界面会"点一下不生效、再点一下才对"。所以自定义这条路直接由 prefs 推导，
+ * 完全不依赖 DOM 里已经写没写；其余主题才回落到 CSS 令牌。
+ */
+export function readerColors(
+  p: Prefs,
+  read: (name: string) => string = cssVar,
+): { paper: string; ink: string } {
+  if (p.theme === 'custom') {
+    const paper = normHex(p.paperColor)
+    return { paper, ink: effectiveInk(paper, p.inkColor, p.inkAuto) }
+  }
+  return { paper: read('--reader-bg'), ink: read('--reader-fg') }
+}
+
 export const THEME_LABELS: Record<ThemeName, string> = {
   auto: '跟随系统',
   light: '日间',
   dark: '夜间',
   sepia: '羊皮纸',
   green: '豆沙绿',
+  custom: '自定义',
 }
+
+/** 主题色板里「自定义」不出现在 data-theme 上 —— 它要解析成 light/dark 底座 */
+export type ResolvedTheme = 'light' | 'dark' | 'sepia' | 'green'
 
 function systemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-export function useResolvedTheme(theme: ThemeName): Exclude<ThemeName, 'auto'> {
+/**
+ * 把用户选的主题解析成真正挂在 `<html data-theme>` 上的那个。
+ *
+ * 「自定义」不走独立的 CSS 块：整份应用配色（侧栏、设置面板、边框、强调色）
+ * 数十个令牌，为它抄一份出来必然跟另外几个主题漂移。所以只按纸色的明暗
+ * 借 light / dark 当底座，阅读区那四个变量再由 App 以内联 CSS 变量覆盖
+ * —— 内联的优先级高于 `[data-theme]` 选择器，正好盖住底座，不必打补丁。
+ */
+export function useResolvedTheme(theme: ThemeName, paperColor: string): ResolvedTheme {
   const [sys, setSys] = useState(systemTheme)
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -94,6 +147,7 @@ export function useResolvedTheme(theme: ThemeName): Exclude<ThemeName, 'auto'> {
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
+  if (theme === 'custom') return isDarkPaper(normHex(paperColor)) ? 'dark' : 'light'
   return theme === 'auto' ? sys : theme
 }
 
@@ -131,7 +185,13 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
                 ? raw === 'true'
                 : raw
         }
-        setPrefs(merged as unknown as Prefs)
+        setPrefs({
+          ...(merged as unknown as Prefs),
+          // 颜色来自外部存储，进渲染前必须过一遍规范化 ——
+          // 一个畸形的 hex 会让 --reader-bg 整条失效，纸直接变成透明
+          paperColor: normHex(String(merged.paperColor), DEFAULT_PREFS.paperColor),
+          inkColor: normHex(String(merged.inkColor), DEFAULT_PREFS.inkColor),
+        })
       })
       .catch(() => {})
       .finally(() => setReady(true))
