@@ -1,4 +1,4 @@
-import { FONT_FAMILIES, cssVar, readerColors } from '../prefs'
+import { FONT_FAMILIES, readerColors } from '../prefs'
 import type { Prefs } from '../prefs'
 import type { BookFrame } from './bookFrame'
 
@@ -12,10 +12,9 @@ import type { BookFrame } from './bookFrame'
 export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void {
   if (!renderer) return
 
-  // 纸色/字色走 readerColors() 而不是直接读 CSS 变量：自定义配色时
+  // 纸色/字色/强调色走 readerColors() 而不是直接读 CSS 变量：自定义配色时
   // 本函数所在的子组件 effect 比 App 早跑，读 DOM 会拿到上一轮的值。
-  const { paper: bg, ink: fg } = readerColors(p)
-  const accent = cssVar('--accent')
+  const { paper: bg, ink: fg, accent } = readerColors(p)
 
   renderer.setAttribute('flow', p.readerMode === 'scrolled' ? 'scrolled' : 'paginated')
   // margin 只吃「单值」：foliate 内部用 parseFloat 读，传 "40px 64px" 会把第二个值静默丢掉。
@@ -52,6 +51,7 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
     body {
       font-size: 1rem;
       line-height: ${p.lineHeight};
+      letter-spacing: ${p.letterSpacing}em;
       font-family: ${FONT_FAMILIES[p.fontFamily].css};
       text-align: ${p.align};
       text-indent: 0;
@@ -67,7 +67,31 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
       hyphens: auto;
       -webkit-hyphens: auto;
     }
-    p { text-indent: ${p.indent}em; margin: 0 0 0.55em; }
+
+    /* ⚠️ 排版参数必须打到**真正承载正文的元素**上，而且要 !important。
+       原因是一个很容易被忽略的 CSS 事实：**继承来的值永远输给直接命中**。
+
+       我们原来只写「body { line-height }」，而 EPUB 里几乎每本都有
+       「p { line-height: 1.5 }」这类规则 —— 它直接命中 p，我们的值只是从 body
+       继承下来，不管谁写在后面、谁更具体，都是它赢。于是**行距滑块看起来
+       "调了没反应"**：正文压根没在看我们那条规则（实测复现见 probe 的对抗用例）。
+       text-align 同理（EPUB 常写「p { text-align: justify }」）。
+       ⚠️ 注意：这里是 JS 模板字符串内部，注释里**不能出现反引号**，
+       否则模板串会被提前截断 ——这个坑本轮真踩了一次。
+
+       所以把这几条下沉到正文元素并加 !important。刻意**不**包含
+       h1~h6 / pre / code：标题该有自己的行距与居中，代码该保持等宽，
+       把用户的正文参数强加给它们反而是破坏。 */
+    body p, body div, body li, body dd, body dt, body blockquote,
+    body td, body th, body figcaption, body caption, body section, body article {
+      line-height: ${p.lineHeight} !important;
+      font-family: ${FONT_FAMILIES[p.fontFamily].css} !important;
+      letter-spacing: ${p.letterSpacing}em !important;
+    }
+    body p, body li, body blockquote, body dd, body td, body th, body figcaption {
+      text-align: ${p.align} !important;
+    }
+    p { text-indent: ${p.indent}em !important; margin: 0 0 0.55em; }
     h1, h2, h3, h4, h5, h6, blockquote, li, td, th, figcaption, caption { text-indent: 0; }
     img, svg, video { max-width: 100%; height: auto; }
     a { color: ${accent}; }

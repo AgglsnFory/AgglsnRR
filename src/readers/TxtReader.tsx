@@ -161,6 +161,7 @@ export default function TxtReader({
     scrolled,
     prefs.fontSize,
     prefs.lineHeight,
+    prefs.letterSpacing,
     prefs.fontFamily,
   ])
 
@@ -219,6 +220,7 @@ export default function TxtReader({
   const typeStyle = {
     fontSize: `${prefs.fontSize}px`,
     lineHeight: prefs.lineHeight,
+    letterSpacing: `${prefs.letterSpacing}em`,
     fontFamily: FONT_FAMILIES[prefs.fontFamily].css,
     textAlign: prefs.align,
     textIndent: `${prefs.indent}em`,

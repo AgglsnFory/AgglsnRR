@@ -257,10 +257,119 @@ export function effectiveInk(paperColor: string, inkColor: string, inkAuto: bool
   return inkAuto ? suggestInk(paper) : normHex(inkColor, suggestInk(paper))
 }
 
+/**
+ * 「自定义」主题会借用的两套底座强调色。
+ *
+ * 只列 light / dark 两个，因为自定义纸色按明暗解析到的底座就只有这两个
+ * （见 prefs.useResolvedTheme）。改 styles.css 里这两个主题的 `--accent`
+ * 时必须同步这里，否则纸色一变强调色会跳到另一个蓝上。
+ */
+export const BASE_ACCENT = { light: '#007aff', dark: '#0a84ff' } as const
+
+/**
+ * 让强调色适配当前的纸。
+ *
+ * 为什么要做：强调色是**画在纸上的**（底部进度条、翻页热区的悬浮提示、
+ * 阅读态标题栏上那几个亮起来的按钮字）。内置主题里纸和强调色是成对调过的，
+ * 但自定义纸色一出来，这对就散了 —— 实测 `#e8dcc4`（牛皮）配浅色底座的
+ * `#007aff` 只有 2.96:1，蓝字糊在纸上。规则很简单：
+ *
+ *   纸暗 → 强调色比纸**亮**；纸亮 → 强调色比纸**暗**。
+ *
+ * 做法：保留底座强调色的**色相与饱和度**（它还是那个蓝），只沿着明度
+ * 远离纸色走，取第一个达到 AA 的档位。已经达标就**原样返回** ——
+ * 内置主题的强调色是人工挑过的，一行都不要动。
+ *
+ * ⚠️ 明度是 HSL 的 l，而 WCAG 亮度对**高饱和**色并不随 l 单调
+ * （蓝的绿分量是蓝分量的 10 倍权重，压暗时亮度甚至可能先升一下）。
+ * 所以这里只"向外扫、取第一个达标"，不去假设单调性；扫不到就交白/黑。
+ */
+export function adaptiveAccent(paperHex: string, base: string, target = AA): string {
+  const paper = hexToRgb(paperHex)
+  if (contrastRatio(base, paper) >= target) return normHex(base)
+  const { h, s, l } = rgbToHsl(hexToRgb(base))
+  const dark = isDarkPaper(paperHex)
+  const step = dark ? 0.006 : -0.006
+  for (let i = 1; i <= 200; i++) {
+    const nl = l + step * i
+    if (nl > 1 || nl < 0) break
+    const rgb = hslToRgb({ h, s, l: nl })
+    if (contrastRatio(rgb, paper) >= target) return rgbToHex(rgb)
+  }
+  // 这张纸连纯白/纯黑都压不出 AA（中间调），那就给这一侧的天花板，
+  // 跟 suggestInk 的处理保持一致
+  return dark ? '#ffffff' : '#000000'
+}
+
+/** 自适应当前纸色的强调色 —— custom 主题之外都不需要，直接沿用底座 */
+export function readerAccent(paperColor: string, base: string): string {
+  return adaptiveAccent(normHex(paperColor), base)
+}
+
+/**
+ * 「叠在纸上的淡色层」至少要与纸拉开多少对比度。
+ * 1.35 是实测出来的下限：再低就属于「数值上确实变亮了，但眼睛看不出来」。
+ */
+export const VEIL_TARGET = 1.35
+
+/**
+ * 把强调色**按纸反解**成一层可知觉的淡色（pre-blend 成实色）。
+ *
+ * 为什么不能像原来那样写死 `color-mix(accent 9%, transparent)`：
+ * 叠加是**线性**的，感知**不是**。实测同一个 9%，
+ * 在 `#1f2226` 深纸上叠出来只有 **1.13:1**（等于没叠，用户会说"没改到位"），
+ * 在 `#ffffff` 上却有 1.3:1 看得出。同一组数值，深纸和浅纸的观感差一大截。
+ *
+ * 所以反过来解：以「合成色与纸的对比度」为目标，从小到大扫 alpha。
+ * 单调性有保证 —— alpha 越大，合成色越靠近强调色，而强调色本身与纸的
+ * 对比度 ≥AA（见 adaptiveAccent），所以这个函数一定能扫到解。
+ *
+ * 返回的是**已经混好纸色的实色**（不是半透明），这样「保证看得见」
+ * 在像素上才真的成立，不受底下到底铺了什么影响。
+ */
+export function veilColor(paperHex: string, accentHex: string, target = VEIL_TARGET): string {
+  const paper = hexToRgb(paperHex)
+  const accent = hexToRgb(accentHex)
+  for (let a = 0.08; a < 1.0001; a += 0.02) {
+    const mix: Rgb = {
+      r: Math.round(accent.r * a + paper.r * (1 - a)),
+      g: Math.round(accent.g * a + paper.g * (1 - a)),
+      b: Math.round(accent.b * a + paper.b * (1 - a)),
+    }
+    if (contrastRatio(mix, paper) >= target) return rgbToHex(mix)
+  }
+  // 连纯强调色都压不出目标（只可能出现在中间调纸上）→ 直接给强调色
+  return normHex(accentHex)
+}
+
 /** 把纸色整体提亮 / 压暗一档（保留色相与饱和度）。用来一键救「中间调」那种废纸 */
 export function shiftPaper(paperHex: string, deltaL: number): string {
   const { h, s, l } = rgbToHsl(hexToRgb(paperHex))
   return rgbToHex(hslToRgb({ h, s, l: clamp(l + deltaL, 0, 1) }))
+}
+
+/**
+ * 中缝上的影：**始终比纸色暗**。
+ *
+ * 这一条以前是跟着**字色**走的（`color-mix(ink 14%, transparent)`）。
+ * 浅纸深字时碰巧是对的（压下去一道影），深纸浅字时就反了 ——
+ * 实测在 `#3b3b3b` 纸上叠出来是一道**亮线**，看着像纸裂了。
+ * 物理上中缝是纸在中间卷下去，它只会挡光，不会发光，所以方向不该由字色决定。
+ *
+ * 改成从纸色自己派生：`factor = 0.9` 就是「取纸色的 90%」。
+ *
+ * ⚠️ 这里的判据是「**压完之后颜色有没有变**」，不是「对比度够不够」。
+ * 一开始写成「对比度 < 1.04 就认为压不出来，改用亮线」，结果 `#1f2226`
+ * 这种深灰纸（×0.9 后是 1.037:1）被判成"压不动"，中缝反而亮起来了 ——
+ * 它明明还能暗下去，只是暗得不多。深色纸上的中缝本来就该是 barely there。
+ * 只有真正**黑到底**的纸（纯黑 × 0.9 还是纯黑，颜色一个字节都没变）
+ * 才反向提亮一点点 —— 中缝线的作用是给两页一个分界，看不见等于没有。
+ */
+export function spineTone(paperHex: string, factor: number): string {
+  const paper = hexToRgb(paperHex)
+  const shade = rgbToHex({ r: paper.r * factor, g: paper.g * factor, b: paper.b * factor })
+  if (shade !== normHex(paperHex)) return shade
+  return shiftPaper(paperHex, 0.03)
 }
 
 export interface PaperPreset {
@@ -272,6 +381,10 @@ export interface PaperPreset {
  * 纸色预设。分浅深两组：浅色是纸质书的常见纸，深色是夜读。
  * 刻意**不**给中间调 —— 中间调的灰配什么字都不合格（见 maxContrast），
  * 摆在预设里等于给用户挖坑。
+ *
+ * 字色一律交给 `suggestInk` 自动推导，这里只挑纸。
+ * （曾经的「石墨」`#3b3b3b` + `#b8b8b8` 这对人工配色已升格为
+ * 独立主题 `graphite`，见 styles.css 的 `[data-theme='graphite']`。）
  */
 export const PAPER_PRESETS: PaperPreset[] = [
   { hex: '#ffffff', label: '纸白' },
@@ -284,16 +397,37 @@ export const PAPER_PRESETS: PaperPreset[] = [
   { hex: '#000000', label: '纯黑' },
 ]
 
-/** 把配色结果压成 CSS 变量。放在一处，App 与设计样张共用同一份，避免两处漂移 */
-export function readerColorVars(paperColor: string, inkColor: string): Record<string, string> {
+/** 把配色结果压成 CSS 变量。放在一处，App 与设计样张共用同一份，避免两处漂移。
+ *
+ * `accent` 只有自定义配色才传：那几个「画在纸上」的强调色（进度条、翻页热区
+ * 的悬浮提示、阅读态标题栏亮起来的按钮）必须跟着纸走。不传就不写这两个变量，
+ * CSS 里用 `var(--reader-accent, var(--accent))` 兜回主题自己的强调色 ——
+ * 于是内置主题一个像素都不会变。 */
+export function readerColorVars(
+  paperColor: string,
+  inkColor: string,
+  accent?: string,
+): Record<string, string> {
   const paper = normHex(paperColor)
   const ink = normHex(inkColor)
-  return {
+  const vars: Record<string, string> = {
     '--reader-bg': paper,
     '--reader-fg': ink,
-    // 装订线与纸面的细微渐变都跟着字色走，浓度固定 ——
-    // 浅纸深字时是"压下去的一道影"，深纸浅字时是"提上来的一道光"，方向自动对
-    '--spine-ink': `color-mix(in srgb, ${ink} 7%, transparent)`,
-    '--spine-line': `color-mix(in srgb, ${ink} 14%, transparent)`,
+    // 中缝的柔光与装订线**始终比纸色暗**（纸色的 93% / 90%）。
+    // 曾经这两条跟着 ink 走，深纸浅字时会在中缝上画出一道**亮线** ——
+    // 那是中缝在发光，物理上讲不通（见 spineTone）。
+    '--spine-ink': spineTone(paper, 0.93),
+    '--spine-line': spineTone(paper, 0.9),
   }
+  if (accent) {
+    const a = normHex(accent)
+    vars['--reader-accent'] = a
+    // 亮起来的按钮底色。浓度固定，跟着自适应后的强调色走
+    vars['--reader-accent-soft'] = `color-mix(in srgb, ${a} 18%, transparent)`
+    // 翻页热区 / 首次指引那两条**叠在纸上的淡色带**。不能写死 alpha ——
+    // 同一个百分比在深纸和浅纸上观感差十倍（见 veilColor 的说明）。
+    // 这里给的是已经混好纸色的**实色**，于是"保证看得见"在像素上成立。
+    vars['--reader-accent-veil'] = veilColor(paper, a)
+  }
+  return vars
 }

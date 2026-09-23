@@ -46,6 +46,18 @@ export const MEASURE_CHARS = { full: 0, medium: 36, narrow: 28 } as const
 export type MeasureKey = keyof typeof MEASURE_CHARS
 
 /**
+ * 目标字数**够不到**时的兜底比例（占「满宽单列行宽」的比例）。
+ *
+ * 为什么要有它：实测 1500px 的窗口放不下 36 字/行（需要 1544px），
+ * 于是「适中」静默退化成满宽 —— 用户点了半天纸上一个像素都没动，直接判定
+ * 「控件坏了」。窗口再窄一点（约 ≤1256px），「窄」也一起失效，
+ * 三档里有两档是死的。兜底比例保证：够不到目标时，至少比满宽明显窄一档。
+ *
+ * 只在够不到时用，所以 1920 / 1440 这些够得着的窗口行为一个字都不变。
+ */
+const MEASURE_RATIO = { full: 1, medium: 0.9, narrow: 0.7 } as const
+
+/**
  * 顶部光学补偿 = **字号的一半**。
  *
  * 天地留白天然不对称，但**不是**网格算错（grid 的 row1 / row3 一模一样），
@@ -185,7 +197,14 @@ export function computeFrame({
   // 只在窗口**比目标宽**时生效；窗口本来就窄的话 cap ≥ avail，min() 放行 ——
   // 物理上放不下的行宽，任何档位都变不出来，此时「满宽」本就是唯一可能。
   const chars = MEASURE_CHARS[measure]
-  const cap = chars > 0 ? frameWForTextW(cols, chars * fontSize, marginX) : avail
+  if (chars === 0) return build(cols, avail, marginX)
+
+  const full = build(cols, avail, marginX)
+  const target = chars * fontSize
+  // 目标行宽够得到就用它（1920 下「适中=36 字、窄=28 字」正是这条）；
+  // 够不到时退到比例兜底 —— 宁可比设计目标窄一点，也不能什么都不做
+  const textW = target <= full.textW ? target : full.textW * MEASURE_RATIO[measure]
+  const cap = frameWForTextW(cols, textW, marginX)
 
   return build(cols, Math.min(avail, Math.round(cap)), marginX)
 }

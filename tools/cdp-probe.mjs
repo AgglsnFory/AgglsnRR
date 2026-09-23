@@ -135,6 +135,22 @@ async function main() {
     await sleep(500)
   }
 
+  // 真实鼠标悬停（`PROBE_HOVER="x,y"`）。
+  //
+  // 为什么必须有这个：CSS 的 `:hover` **没法用 JS 合成** ——
+  // `el.dispatchEvent(new PointerEvent('mouseover'))` 不会让 `:hover` 生效，
+  // 所以「悬浮时才出现的那层提示」在探针里永远量不到，只能靠人肉看截图。
+  // 走 CDP 的 Input.dispatchMouseEvent 才是真鼠标事件，`:hover` 才会真的命中。
+  if (process.env.PROBE_HOVER) {
+    const [hx, hy] = process.env.PROBE_HOVER.split(',').map(Number)
+    // 先移开再移入：有些实现只在坐标**变化**时才更新 hover 链
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5, buttons: 0 })
+    await sleep(120)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hx, y: hy, buttons: 0 })
+    await sleep(500)
+    console.log(`鼠标已悬停到 ${hx},${hy}`)
+  }
+
   // 顺手截个图存档
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   if (shot.result?.data) {

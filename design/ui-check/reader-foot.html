@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>阅读进度条高度实测 · 零构建静态样张</title>
+    <link rel="stylesheet" href="../../src/styles.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        overflow: visible;
+        background: #1c1c1c;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+      /* 模拟「一张纸」：进度条 absolute 贴它的底部，跟真机一样。
+         底色取主题自己的 --reader-bg，这样量的就是「纸 + 底部细线」的真实观感。 */
+      .paper {
+        position: relative;
+        width: 360px;
+        height: 150px;
+        background: var(--reader-bg);
+      }
+      #probe {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: -1;
+        color: transparent;
+      }
+      /* 8× 特写：1px 的线在 1 倍截图里根本看不见（这正是它该有的样子）。
+         这里裁出「纸的最后 3px」再放大 8 倍 —— 只为让人看得见，
+         不是真实粗细。 */
+      .zoom-wrap {
+        position: relative;
+        width: 360px;
+        height: 24px;
+        overflow: hidden;
+      }
+      .zoomer {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        transform: scale(8);
+        transform-origin: left bottom;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="paper" data-theme="light" id="p-light">
+      <div class="reader-foot"><i style="width: 40%"></i></div>
+    </div>
+    <div class="paper" data-theme="graphite" id="p-graphite">
+      <div class="reader-foot"><i style="width: 40%"></i></div>
+    </div>
+
+    <div class="zoom-wrap" data-theme="light">
+      <div class="zoomer">
+        <div style="position: relative; width: 45px; height: 20px; background: var(--reader-bg)">
+          <div class="reader-foot"><i style="width: 40%"></i></div>
+        </div>
+      </div>
+    </div>
+    <div class="zoom-wrap" data-theme="graphite">
+      <div class="zoomer">
+        <div style="position: relative; width: 45px; height: 20px; background: var(--reader-bg)">
+          <div class="reader-foot"><i style="width: 40%"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <pre id="probe"></pre>
+    <script>
+      const out = []
+      const px = (n) => Math.round(n * 1000) / 1000
+      out.push(`devicePixelRatio = ${window.devicePixelRatio}`)
+
+      for (const id of ['p-light', 'p-graphite']) {
+        const stage = document.getElementById(id)
+        const foot = stage.querySelector('.reader-foot')
+        const fill = foot.querySelector('i')
+        const fr = foot.getBoundingClientRect()
+        const ir = fill.getBoundingClientRect()
+        const fs = getComputedStyle(foot)
+        const is = getComputedStyle(fill)
+        out.push(`--- ${id} ---`)
+        out.push(`轨道 computed height=${fs.height} | offsetHeight=${foot.offsetHeight} | rect=${px(fr.height)} | bottom 距纸底 ${px(stage.getBoundingClientRect().bottom - fr.bottom)}`)
+        out.push(`已读 computed height=${is.height} | offsetHeight=${fill.offsetHeight} | rect=${px(ir.height)} | 占宽 ${px(ir.width)}px`)
+        out.push(`已读色=${is.backgroundColor}`)
+      }
+
+      // 它到底有没有画出可见像素：用 canvas 采样该行
+      const stage = document.getElementById('p-light')
+      const foot = stage.querySelector('.reader-foot')
+      const r = foot.getBoundingClientRect()
+      out.push(`轨道顶边 y=${px(r.top)} 底边 y=${px(r.bottom)} → 覆盖的整像素行数 ${Math.ceil(r.bottom) - Math.floor(r.top)}`)
+      out.push(`页面 scrollHeight=${document.documentElement.scrollHeight}（进度条没把版面撑高）`)
+
+      document.getElementById('probe').textContent = out.join('\n')
+    </script>
+  </body>
+</html>

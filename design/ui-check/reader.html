@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>阅读态真机路径实测 · 书架</title>
+    <script>
+      // 这一页在**纯浏览器**里跑，没有 Tauri 后端。把几个命令垫掉：
+      // 只需要「能读到一本真 EPUB」+「设置读写不炸」，就足以走完
+      // TypeControls → PrefsProvider → ReaderView → EpubReader → foliate 这条真路径。
+      // 目的是验「改了行距 / 版面宽度，**书页**到底有没有跟着变」——
+      // 这一环组件样机（index.html）和 foliate 探针（design/probe）都各差一半，验不到。
+      window.__EPUB = fetch('../probe/sample.epub').then((r) => r.arrayBuffer())
+      const SETTINGS = {}
+      window.__SETTINGS = SETTINGS
+      window.__TAURI_INTERNALS__ = {
+        // TitleBar 在**模块加载时**就调 getCurrentWindow()，它会直接读
+        // metadata.currentWindow.label；缺了这段，导入组件那一刻就抛错，
+        // 表现成「书页始终没渲染出来」（踩过一次，别删）。
+        metadata: {
+          currentWindow: { label: 'main' },
+          currentWebview: { label: 'main', windowLabel: 'main' },
+        },
+        invoke: async (cmd, args) => {
+          switch (cmd) {
+            case 'get_settings':
+              return { ...SETTINGS }
+            case 'set_setting':
+              SETTINGS[args.key] = args.value
+              return undefined
+            case 'list_bookmarks':
+              return []
+            case 'read_book_bytes':
+              return await window.__EPUB
+            default:
+              return undefined
+          }
+        },
+      }
+    </script>
+  </head>
+  <body>
+    <!--
+      阅读态的**真机路径**实测页 —— 挂的是 src/views/ReaderView.tsx 本体。
+
+      为什么还要这一页：验证「改排版参数 → 书页真的变」需要三样东西同时在场
+        ① 真 React 组件（含 PrefsProvider 的状态流）→ index.html 有
+        ② 真 foliate 渲染 → design/probe 有
+        ③ 两者之间的那根线（ReaderView → EpubReader 的 effect → applyFoliateLayout）
+      缺了 ③，「UI 正常」和「引擎正常」都成立，但整条链路仍然可能是断的 ——
+      用户报「调了没反应」正是这种形态。所以把整条路径原样挂起来。
+    -->
+    <div id="root"></div>
+    <script type="module" src="./reader.tsx"></script>
+  </body>
+</html>

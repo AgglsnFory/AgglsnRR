@@ -13,8 +13,9 @@ import {
 } from '../palette'
 import { FONT_FAMILIES, MEASURE_LABELS, THEME_LABELS, usePrefs } from '../prefs'
 import type { FontKey, ThemeName } from '../prefs'
+import { MEASURE_CHARS } from '../readers/bookFrame'
 
-const THEME_ORDER: ThemeName[] = ['auto', 'light', 'dark', 'sepia', 'green', 'custom']
+const THEME_ORDER: ThemeName[] = ['auto', 'light', 'dark', 'graphite', 'sepia', 'green', 'custom']
 const MEASURE_ORDER = ['full', 'medium', 'narrow'] as const
 
 function Slider({
@@ -114,6 +115,8 @@ function CustomColors() {
               style={{ background: p.hex }}
               data-on={p.hex === paper}
               title={`${p.label} ${p.hex.toUpperCase()}`}
+              // 只改纸色，字色交给自动档 ——
+              // 「调背景时自动给出文字颜色」的那一步
               onClick={() => update({ paperColor: p.hex })}
             />
           ))}
@@ -228,13 +231,19 @@ function CustomColors() {
   )
 }
 
-export default function TypeControls() {
+export default function TypeControls({ measureChars }: { measureChars?: number }) {
   const { prefs, update } = usePrefs()
 
   // 主题色板里「自定义」那一格直接画用户当前的配色，
   // 让人不用点进去就知道自己那对颜色长什么样
   const customPaper = normHex(prefs.paperColor)
   const customInk = effectiveInk(customPaper, prefs.inkColor, prefs.inkAuto)
+
+  // 版面宽度：目标字数 vs 本窗口实测。差距讲明白，
+  // 否则「点了没反应」和「窗口本来就不够宽」在界面上长得一模一样
+  const measureTarget = MEASURE_CHARS[prefs.measure]
+  const measureShort =
+    measureTarget > 0 && measureChars !== undefined && measureChars < measureTarget - 1
 
   return (
     <>
@@ -254,7 +263,9 @@ export default function TypeControls() {
               style={
                 t === 'custom'
                   ? {
-                      background: `linear-gradient(135deg, ${customPaper} 0 46%, ${customInk} 54% 100%)`,
+                      // 1px 过渡带（不是硬色标）：硬色标在 45° 上是没抗锯齿的
+                      // 阶梯边，22px 下就是毛边。CSS 里的兜底渐变同理。
+                      background: `linear-gradient(135deg, ${customPaper} 0 calc(50% - 0.5px), ${customInk} calc(50% + 0.5px) 100%)`,
                     }
                   : undefined
               }
@@ -328,6 +339,16 @@ export default function TypeControls() {
         suffix=""
         onChange={(v) => update({ lineHeight: v })}
       />
+      {/* 单位是 em（相对字号），所以换字号时观感不会跑掉 */}
+      <Slider
+        label="字距"
+        value={prefs.letterSpacing}
+        min={0}
+        max={0.2}
+        step={0.01}
+        suffix=" em"
+        onChange={(v) => update({ letterSpacing: Math.round(v * 100) / 100 })}
+      />
       <div className="field">
         <label>
           版面宽度
@@ -340,6 +361,17 @@ export default function TypeControls() {
             </button>
           ))}
         </div>
+        {/* 把「本窗口实测多少字/行」写出来。没有它，用户分不清
+            「控件坏了」和「窗口本来就不够宽」—— 后者是实测踩到的真事：
+            1500px 窗口放不下 36 字，点「适中」纸上一个像素都不动。 */}
+        {measureChars !== undefined && (
+          <p className="ink-hint measure-hint">
+            {`本窗口实测 ${measureChars.toFixed(1)} 字/行`}
+            {measureShort
+              ? `　·　放不下目标的 ${measureTarget} 字，已按比例收窄（比满宽窄，但达不到目标）`
+              : ''}
+          </p>
+        )}
       </div>
 
       <Slider

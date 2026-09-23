@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>整机路径实测 · 书架</title>
+    <script>
+      // 这一页在**纯浏览器**里跑，没有 Tauri 后端，把命令垫掉。
+      //
+      // 与 reader.html 的区别：reader.html 只挂 ReaderView（够验排版参数链路），
+      // 但 `--reader-*` 那几个 CSS 变量是 **App.tsx 的 useLayoutEffect** 注入的，
+      // 只挂 ReaderView 就永远量到「未设置」—— 会把自己的量测台缺陷误判成产品 BUG。
+      // 所以要验「强调色有没有跟着纸色走」，必须挂**真 App**。
+      const BOOK = {
+        id: 1,
+        path: 'design/probe/sample.epub',
+        format: 'epub',
+        title: '探针样书',
+        author: null,
+        size: 5324,
+        hasCover: false,
+        percent: 0,
+        locator: null,
+        addedAt: 0,
+        lastOpenedAt: null,
+      }
+      window.__EPUB = fetch('../probe/sample.epub').then((r) => r.arrayBuffer())
+      const SETTINGS = {}
+      window.__SETTINGS = SETTINGS
+      window.__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label: 'main' },
+          currentWebview: { label: 'main', windowLabel: 'main' },
+        },
+        invoke: async (cmd, args) => {
+          switch (cmd) {
+            case 'get_settings':
+              return { ...SETTINGS }
+            case 'set_setting':
+              SETTINGS[args.key] = args.value
+              return undefined
+            case 'list_books':
+              return [BOOK]
+            case 'list_scan_dirs':
+              return ['D:\\books']
+            case 'open_book':
+              return BOOK
+            case 'list_bookmarks':
+              return []
+            case 'read_book_bytes':
+              return await window.__EPUB
+            default:
+              return undefined
+          }
+        },
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./app.tsx"></script>
+  </body>
+</html>

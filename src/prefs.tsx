@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api'
-import { isDarkPaper, normHex, effectiveInk, suggestInk } from './palette'
+import { BASE_ACCENT, adaptiveAccent, isDarkPaper, normHex, effectiveInk, suggestInk } from './palette'
 import type { MeasureKey } from './readers/bookFrame'
 
-export type ThemeName = 'auto' | 'light' | 'dark' | 'sepia' | 'green' | 'custom'
+export type ThemeName = 'auto' | 'light' | 'dark' | 'graphite' | 'sepia' | 'green' | 'custom'
 export type FontKey = 'song' | 'hei' | 'kai' | 'mono'
 export type ReaderMode = 'paginated' | 'scrolled'
 
@@ -12,6 +12,13 @@ export interface Prefs {
   theme: ThemeName
   fontSize: number
   lineHeight: number
+  /**
+   * 字距（em）。0 = 字体本来的间距，正数拉开。
+   *
+   * 单位取 em 而不是 px：字距是**相对字号**的排印参数，
+   * 用 px 的话调一次字号，之前调好的字距观感就变了。
+   */
+  letterSpacing: number
   marginX: number
   marginY: number
   fontFamily: FontKey
@@ -47,6 +54,8 @@ export const DEFAULT_PREFS: Prefs = {
   theme: 'light',
   fontSize: 18,
   lineHeight: 1.8,
+  // 默认 0 —— 字体排印师定好的间距，不给老用户惊喜
+  letterSpacing: 0,
   // 额外页内留白：加在外白边上（中缝不动，纸张也始终铺满窗口）。
   // 纸张铺满后外白边有一个下限 = 中缝 72px，所以这个值从 0 起算才有意义
   marginX: 16,
@@ -97,35 +106,49 @@ export function cssVar(name: string): string {
 }
 
 /**
- * 阅读区**真正**要用的纸色与字色。
+ * 阅读区**真正**要用的纸色、字色与强调色。
  *
  * 抽出来是必须的：`applyFoliateLayout` 是**子组件**，它的 effect 比 App 的早跑。
  * 如果它去读 documentElement 上的 CSS 变量，自定义配色这一轮读到的是上一次的值
  * —— 界面会"点一下不生效、再点一下才对"。所以自定义这条路直接由 prefs 推导，
  * 完全不依赖 DOM 里已经写没写；其余主题才回落到 CSS 令牌。
+ *
+ * `accent` 是「画在纸上」的那几个强调色（进度条、翻页热区悬浮、阅读态标题栏
+ * 亮起来的按钮字）。自定义纸色下它必须跟着纸走，所以同样由 prefs 推导；
+ * 内置主题直接回落到主题自己的 `--accent`，一个像素都不改。
  */
 export function readerColors(
   p: Prefs,
   read: (name: string) => string = cssVar,
-): { paper: string; ink: string } {
+): { paper: string; ink: string; accent: string } {
   if (p.theme === 'custom') {
     const paper = normHex(p.paperColor)
-    return { paper, ink: effectiveInk(paper, p.inkColor, p.inkAuto) }
+    return {
+      paper,
+      ink: effectiveInk(paper, p.inkColor, p.inkAuto),
+      accent: adaptiveAccent(paper, isDarkPaper(paper) ? BASE_ACCENT.dark : BASE_ACCENT.light),
+    }
   }
-  return { paper: read('--reader-bg'), ink: read('--reader-fg') }
+  return {
+    paper: read('--reader-bg'),
+    ink: read('--reader-fg'),
+    // 先问自适应值，没有就问主题自己的强调色
+    accent: read('--reader-accent') || read('--accent'),
+  }
 }
 
 export const THEME_LABELS: Record<ThemeName, string> = {
   auto: '跟随系统',
   light: '日间',
   dark: '夜间',
+  graphite: '石墨',
   sepia: '羊皮纸',
   green: '豆沙绿',
   custom: '自定义',
 }
 
 /** 主题色板里「自定义」不出现在 data-theme 上 —— 它要解析成 light/dark 底座 */
-export type ResolvedTheme = 'light' | 'dark' | 'sepia' | 'green'
+export type ResolvedTheme = 'light' | 'dark' | 'graphite' | 'sepia' | 'green'
 
 function systemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'

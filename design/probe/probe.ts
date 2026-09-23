@@ -532,6 +532,102 @@ async function main() {
     await new Promise((res) => setTimeout(res, 400))
   }
 
+  // ---- 运行中调「行距 / 版面宽度」到底有没有生效（2026-09-23 用户报告）----
+  // 用户报告这两个「调了没反应」。几何是纯函数、必然跟着变，所以问题只可能出在
+  // 「几何与样式都变了，但 foliate 没有重排」这一段 —— 也就是
+  // ① setStyles() 只换了样式表、并不调 render()；② max-inline-size 属性有没有被吃进去。
+  // 判据不看"应该变成多少"，看 iframe 内 body 的 computed line-height 与**实测整行宽**：
+  // 这两样才是用户眼睛真正看到的东西。
+  {
+    // 复用「量结构不量差距」的量法（见上面那段长注释）。每次都重新取 doc：
+    // foliate 的 render() 会重载 section，先前抓到的 doc 会失效。
+    const readTypo = () => {
+      const d = renderer.getContents?.()[0]?.doc as Document | undefined
+      if (!d) return null
+      const wFreq = new Map<number, number>()
+      const lFreq = new Map<number, number>()
+      const walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT)
+      let acc = 0
+      let n = walker.nextNode() as Text | null
+      while (n && acc < 3000) {
+        const take = Math.min((n.textContent ?? '').length, 3000 - acc)
+        if (take > 0) {
+          const rg = d.createRange()
+          rg.setStart(n, 0)
+          rg.setEnd(n, take)
+          for (const r of rg.getClientRects()) {
+            if (r.width < 1 || r.height < 1) continue
+            wFreq.set(Math.round(r.width), (wFreq.get(Math.round(r.width)) ?? 0) + 1)
+            lFreq.set(Math.round(r.left), (lFreq.get(Math.round(r.left)) ?? 0) + 1)
+          }
+          acc += take
+        }
+        n = walker.nextNode() as Text | null
+      }
+      const modeOf = (m: Map<number, number>) =>
+        [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+      const starts = [...lFreq.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map((e) => e[0])
+        .sort((a, b) => a - b)
+      const colW = modeOf(wFreq)
+      return {
+        lh: d.defaultView!.getComputedStyle(d.body).lineHeight,
+        colW,
+        gut: starts.length === 2 ? starts[1] - starts[0] - colW : 0,
+      }
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 700))
+
+    say('—— 运行中调「行距 / 版面宽度」是否生效 ——')
+    const b0 = readTypo()
+    say(
+      `  基准：行距 ${prefs.lineHeight} → computed ${b0?.lh ?? '?'}` +
+        `   列宽 ${b0?.colW ?? '?'}px  中缝 ${b0?.gut ?? '?'}px`,
+    )
+
+    for (const lh of [2.6, 1.3]) {
+      prefs.lineHeight = lh
+      applyFoliateLayout(view.renderer, prefs, frame)
+      await settle()
+      const got = readTypo()
+      const want = prefs.fontSize * lh
+      const ok = got ? Math.abs(parseFloat(got.lh) - want) < 1.5 : false
+      say(
+        `  行距 ${lh} → computed ${got?.lh ?? '?'}（期望 ${want.toFixed(1)}px）  列宽 ${got?.colW ?? '?'}px` +
+          `  ${ok ? '✅ 已重排' : '❌ 没跟上 —— 样式表换了但 foliate 没重排'}`,
+      )
+    }
+    prefs.lineHeight = 1.8
+    applyFoliateLayout(view.renderer, prefs, frame)
+    await settle()
+
+    for (const m of ['medium', 'narrow', 'full'] as const) {
+      const f2 = computeFrame({
+        stageW,
+        wantSpread: true,
+        marginX: prefs.marginX,
+        fontSize: prefs.fontSize,
+        measure: m,
+      })
+      frameEl.style.width = `${f2.frameW}px`
+      applyFoliateLayout(view.renderer, prefs, f2)
+      await settle()
+      const got = readTypo()
+      const ok = got ? Math.abs(got.colW - f2.textW) < 3 : false
+      say(
+        `  版面 ${m.padEnd(6)} 纸张 ${String(f2.frameW).padStart(4)}px  几何列宽 ${String(f2.textW).padStart(4)}px` +
+          ` → 实测 ${got?.colW ?? '?'}px  ${ok ? '✅ 已重排' : '❌ 没跟上（max-inline-size 变了但列没重算）'}`,
+      )
+    }
+    // 复原，别让后面的截图交出一张走样的版面
+    frameEl.style.width = `${frame.frameW}px`
+    applyFoliateLayout(view.renderer, prefs, frame)
+    await settle()
+    say(`  已复原：纸张 ${frame.frameW}px / 行距 ${prefs.lineHeight}`)
+  }
+
   // ---- 反向验证：确认那个 BUG 确实是库的签名问题 ----
   // 解构发生在函数入口，抛错前不改动状态，所以放最后测是安全的。
   try {

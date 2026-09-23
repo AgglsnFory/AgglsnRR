@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>主题色块装得下吗 · 零构建静态样张</title>
+    <link rel="stylesheet" href="../../src/styles.css" />
+    <style>
+      /* 样张专供：把抽屉从 absolute 拉回普通流，好让两个主题并排量。
+         除了 position/height 这两条，其余**一个像素都不改** —— 要量的就是真样式。 */
+      body {
+        overflow: visible;
+        padding: 18px;
+        display: flex;
+        gap: 18px;
+        align-items: flex-start;
+      }
+      .drawer {
+        position: relative;
+        top: auto;
+        right: auto;
+        bottom: auto;
+        height: 660px;
+        border-left: 1px solid var(--border);
+      }
+      /* 逼出垂直滚动条：真机上这个抽屉内容很长，滚动条一直占着宽度。
+         样张内容少、不撑出滚动条，就会量到一个**比真机宽 17px** 的假值。 */
+      .probe-filler {
+        height: 900px;
+      }
+      #probe {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: -1;
+        font: 11px/1.5 monospace;
+        white-space: pre;
+        color: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 两个抽屉：左 light、右 graphite。data-theme 是**属性选择器**，
+         挂在非 html 元素上同样生效，变量沿继承往下走。 -->
+    <div class="drawer" data-theme="light">
+      <div class="drawer-head"><span>排版 · 日间</span></div>
+      <div class="drawer-body">
+        <div class="field">
+          <label>主题<b>日间</b></label>
+          <div class="swatches">
+            <button class="swatch" data-swatch="auto" title="跟随系统"></button>
+            <button class="swatch" data-swatch="light" data-on="true" title="日间"></button>
+            <button class="swatch" data-swatch="dark" title="夜间"></button>
+            <button class="swatch" data-swatch="graphite" title="石墨"></button>
+            <button class="swatch" data-swatch="sepia" title="羊皮纸"></button>
+            <button class="swatch" data-swatch="green" title="豆沙绿"></button>
+            <button class="swatch" data-swatch="custom" title="自定义"></button>
+          </div>
+        </div>
+        <div class="probe-filler"></div>
+      </div>
+    </div>
+
+    <div class="drawer" data-theme="graphite" id="g">
+      <div class="drawer-head"><span>排版 · 石墨</span></div>
+      <div class="drawer-body">
+        <div class="field">
+          <label>主题<b>石墨</b></label>
+          <div class="swatches">
+            <button class="swatch" data-swatch="auto" title="跟随系统"></button>
+            <button class="swatch" data-swatch="light" title="日间"></button>
+            <button class="swatch" data-swatch="dark" title="夜间"></button>
+            <button class="swatch" data-swatch="graphite" data-on="true" title="石墨"></button>
+            <button class="swatch" data-swatch="sepia" title="羊皮纸"></button>
+            <button class="swatch" data-swatch="green" title="豆沙绿"></button>
+            <!-- 选中态放**最后一颗**：外环向外扩 4px，最容易挤到边线 -->
+            <button class="swatch" data-swatch="custom" data-on="false" title="自定义"></button>
+          </div>
+        </div>
+        <div class="probe-filler"></div>
+      </div>
+    </div>
+
+    <pre id="probe"></pre>
+    <script>
+      // 把量到的结果写进 DOM —— 用 --dump-dom 取回，不需要常驻调试端口。
+      const out = []
+      const px = (n) => Math.round(n * 100) / 100
+
+      document.querySelectorAll('.drawer').forEach((drawer) => {
+        const theme = drawer.dataset.theme
+        const body = drawer.querySelector('.drawer-body')
+        const wrap = drawer.querySelector('.swatches')
+        const dots = [...wrap.querySelectorAll('.swatch')]
+        const rows = [...new Set(dots.map((d) => Math.round(d.getBoundingClientRect().top)))]
+        const last = dots[dots.length - 1]
+        const dRect = drawer.getBoundingClientRect()
+        const wRect = wrap.getBoundingClientRect()
+        const lRect = last.getBoundingClientRect()
+        const onRect = dots.find((d) => d.dataset.on === 'true')?.getBoundingClientRect()
+
+        out.push(`--- ${theme} ---`)
+        out.push(`抽屉外宽 ${px(dRect.width)} | drawer-body client ${body.clientWidth} | 滚动条占 ${px(body.offsetWidth - body.clientWidth)}`)
+        out.push(`色块数 ${dots.length} | 行数 ${rows.length}`)
+        out.push(`swatches client ${wrap.clientWidth} / scroll ${wrap.scrollWidth} → 水平溢出 ${wrap.scrollWidth - wrap.clientWidth}px`)
+        out.push(`每颗 ${px(dots[0].offsetWidth)}×${px(dots[0].offsetHeight)}px（正圆 ${px(dots[0].offsetWidth) === px(dots[0].offsetHeight) ? '是' : '否'}）| gap 实得 ${dots.length > 1 ? px(dots[1].getBoundingClientRect().left - dots[0].getBoundingClientRect().right) : 'n/a'}`)
+        out.push(`swatches 右缘到抽屉右缘 ${px(dRect.right - wRect.right)}px | 最后一颗右缘留白 ${px(dRect.right - lRect.right)}px`)
+        if (onRect) {
+          out.push(`选中态外环外沿距抽屉右缘 ${px(dRect.right - (onRect.right + 4))}px（>0 即没被裁）`)
+        }
+        out.push(`溢出判定：${wrap.scrollWidth > wrap.clientWidth ? '❌ 溢出' : '✅ 不溢出'}`)
+
+        if (theme === 'graphite') {
+          const cs = getComputedStyle(drawer)
+          const keys = ['--accent', '--accent-soft', '--on-accent', '--reader-accent', '--reader-accent-soft', '--reader-accent-veil', '--reader-bg', '--reader-fg']
+          out.push('令牌 ' + keys.map((k) => `${k}=${cs.getPropertyValue(k).trim()}`).join(' '))
+          const btn = drawer.querySelector('.swatch[data-on="true"]')
+          out.push(`选中色块外环色 ${getComputedStyle(btn).boxShadow}`)
+          const head = drawer.querySelector('.drawer-head')
+          out.push(`抽屉头文字色 ${getComputedStyle(head).color}`)
+        }
+      })
+
+      document.getElementById('probe').textContent = out.join('\n')
+    </script>
+  </body>
+</html>

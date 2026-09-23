@@ -569,7 +569,10 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
               {drawer === 'settings' && (
                 <div className="group">
-                  <TypeControls />
+                  {/* 把几何里实测的字数/行交给面板 —— 面板自己算不出来，
+                      它不知道舞台多宽。没有这个读数，用户分不清
+                      「控件坏了」和「窗口本来就放不下这个目标字数」。 */}
+                  <TypeControls measureChars={frame.textW / prefs.fontSize} />
                 </div>
               )}
             </div>

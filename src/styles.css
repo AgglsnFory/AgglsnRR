@@ -101,12 +101,70 @@ body {
   --reader-fg: #d9d7d2;
   --reader-desk: #0c0d0f;
   --spine-ink: rgba(0, 0, 0, 0.42);
-  --spine-line: rgba(255, 255, 255, 0.05);
+  /* 中缝的装订线**始终比纸色暗** —— 中缝是纸在中间卷下去，只会挡光不会发光。
+     这里原来是 rgba(255,255,255,0.05)（深纸上的一道**亮线**），方向反了；
+     换成黑色 45% 后叠在 #16181c 上约 #0c0d0f，对比纸 1.09:1，看得见且是暗的。 */
+  --spine-line: rgba(0, 0, 0, 0.45);
   --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 20px 46px rgba(0, 0, 0, 0.5);
   --scroll-thumb: rgba(255, 255, 255, 0.22);
   --scroll-thumb-hover: rgba(255, 255, 255, 0.36);
   --toast-bg: rgba(58, 58, 60, 0.94);
   --toast-fg: #ffffff;
+}
+
+/* 石墨：深灰纸 + 柔和的亮字。
+   纸 #3b3b3b 配字 #b8b8b8 = 5.65:1，过 AA 但**故意**不到 AAA ——
+   深灰纸配纯白（`suggestInk` 的自动选择）在暗环境里对比过冲，久读发刺。 */
+[data-theme='graphite'] {
+  --rail: #292929;
+  --bg: #292929;
+  --surface: #383838;
+  --group-bg: #383838;
+  --seg-bg: rgba(160, 160, 160, 0.2);
+  --thumb: #6b6b6b;
+  --fg: #ececec;
+  --fg-muted: #a9a9a9;
+  --fg-faint: #8b8b8b;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.1);
+  /* 强调色用**正文那支灰**（#b8b8b8，与 --reader-fg 同值），不用蓝。
+     石墨要的是"通篇中性灰"，在最亮处插一颗蓝会把整页的调子带偏。
+     灰在四种底上都够亮：纸 5.65:1 / 抽屉 5.91:1 / 侧栏 7.33:1 / 桌面 8.59:1。
+     代价与亮蓝时相同：灰是亮色，压在上面的字必须是深色 ——
+     --on-accent 给 #1f1f1f（8.31:1），仍是全项目唯一不用白字的主题。 */
+  --accent: #b8b8b8;
+  --accent-soft: rgba(184, 184, 184, 0.22);
+  --on-accent: #1f1f1f;
+  --titlebar-bg: #292929;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 18px rgba(0, 0, 0, 0.32);
+  --cover-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.5), 0 18px 34px rgba(0, 0, 0, 0.44);
+  --cover-hairline: rgba(255, 255, 255, 0.14);
+  --cover-ph: linear-gradient(158deg, #4a4a4a 0%, #383838 100%);
+  --chrome-bg: rgba(41, 41, 41, 0.76);
+  --reader-bg: #3b3b3b;
+  --reader-fg: #b8b8b8;
+  /* 桌面比纸暗一档，纸才浮得起来 */
+  --reader-desk: #1c1c1c;
+  /* 中缝的柔光与装订线**始终比纸暗**（见 palette.spineTone）：
+     叠在 #3b3b3b 上分别是 #333333 / #2e2e2e，对纸 1.13:1 / 1.21:1 ——
+     深纸上的中缝本来就该 barely there，但必须还是**暗**的。 */
+  --spine-ink: rgba(0, 0, 0, 0.14);
+  --spine-line: rgba(0, 0, 0, 0.22);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 20px 46px rgba(0, 0, 0, 0.46);
+  --scroll-thumb: rgba(255, 255, 255, 0.24);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.38);
+  --toast-bg: rgba(60, 60, 60, 0.94);
+  --toast-fg: #ffffff;
+  /* 阅读区那三个画在纸上的强调色显式给出（跟着上面的灰走）。
+     veil 是**实色**（不是半透明）：纸是深灰，写死 9% 只压出 1.15:1 ——
+     数值上变了、眼睛看不出来，正是之前被指「没改到位」的那个坑。
+     #4f4f4f = veilColor(#3b3b3b, #b8b8b8)，对纸 1.368:1 ——
+     与换色前的 #405162（1.372:1）浓度**一致**，变的只有色相：冷蓝调 → 中性灰。 */
+  --reader-accent: #b8b8b8;
+  --reader-accent-soft: rgba(184, 184, 184, 0.2);
+  --reader-accent-veil: #4f4f4f;
 }
 
 [data-theme='sepia'] {
@@ -344,6 +402,14 @@ select {
 .titlebar-actions .tb-btn[data-on='true'] {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* 阅读态的标题栏是**浮在纸上**的（surface=desk），所以亮起来的那两个按钮
+   （如「双页」「排版」）的字与底也必须跟着纸走，否则自定义深/浅纸色下
+   蓝字会糊在纸里。书库态（浮在标题栏底色上）不受影响，照用主题的强调色。 */
+.titlebar[data-surface='desk'] .titlebar-actions .tb-btn[data-on='true'] {
+  background: var(--reader-accent-soft, var(--accent-soft));
+  color: var(--reader-accent, var(--accent));
 }
 
 .tb-btn:disabled {
@@ -1032,7 +1098,10 @@ select {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  /* 1px 发丝线（原是 3px）。已读部分跟着 height:100% 一起变，
+     不用单独改。注意非整数显示缩放（125%/150%）下浏览器可能把它
+     光栅成 1 物理像素或直接吃掉 —— 这是 1px 的固有代价，不是 bug。 */
+  height: 1px;
   z-index: 15;
   background: color-mix(in srgb, var(--reader-fg) 12%, transparent);
 }
@@ -1040,7 +1109,10 @@ select {
 .reader-foot i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  /* 进度条是**画在纸上**的，所以用自适应强调色：自定义纸色一深一浅差异很大，
+     `#007aff` 在牛皮纸（#e8dcc4）上只有 2.96:1，糊得看不出走到哪了。
+     没有 --reader-accent（即内置主题）时原样回落，行为不变。 */
+  background: var(--reader-accent, var(--accent));
   transition: width 0.25s ease;
 }
 
@@ -1095,13 +1167,21 @@ select {
   inset: 0;
   opacity: 0;
   transition: opacity 0.18s ease;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent);
+  /* 指针悬停时浮出的那层提示也是画在纸上的 —— 同样跟着纸走。
+     自定义配色下用 --reader-accent-veil（按纸反解出来的**实色**）：
+     写死 alpha 会在深纸上叠成 1.13:1，等于没叠。
+     没有该变量（内置主题）时原样回落到老的 9% 写法，行为一个像素都不变。 */
+  background: linear-gradient(
+    90deg,
+    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 9%, transparent)),
+    transparent
+  );
 }
 
 .tap-zone[data-side='right']::after {
   background: linear-gradient(
     270deg,
-    color-mix(in srgb, var(--accent) 9%, transparent),
+    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 9%, transparent)),
     transparent
   );
 }
@@ -1140,15 +1220,17 @@ select {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: var(--accent);
+  /* 箭头也是画在纸上的，跟进度条 / 热区同一套自适应强调色 */
+  color: var(--reader-accent, var(--accent));
 }
 
-/* 指引带与热区同宽同位置，所以也要跟着纸张走 */
+/* 指引带与热区同宽同位置，所以也要跟着纸张走。
+   浓淡同上：自定义配色用反解出来的实色，内置主题回落老的 11%。 */
 .tour-zone[data-side='left'] {
   left: var(--page-x, 0px);
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--accent) 11%, transparent),
+    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 11%, transparent)),
     transparent
   );
 }
@@ -1157,7 +1239,7 @@ select {
   right: var(--page-x, 0px);
   background: linear-gradient(
     270deg,
-    color-mix(in srgb, var(--accent) 11%, transparent),
+    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 11%, transparent)),
     transparent
   );
 }
@@ -1295,7 +1377,6 @@ select {
   align-items: center;
   justify-content: space-between;
   padding: 10px 10px 10px 16px;
-  border-bottom: 1px solid var(--border);
   font-size: 13px;
   font-weight: 600;
   flex: none;
@@ -1362,6 +1443,15 @@ select {
   border-radius: 10px;
   padding: 4px 16px 6px;
   margin-bottom: 20px;
+}
+
+/* 抽屉里的分组卡片不画边框。
+   抽屉底色就是 --group-bg，卡片底色也是它 —— 同一块底色上再描一圈线，
+   卡片并不成立（看不出是卡片），只在面板顶端留下一条横贯的线。
+   所以抽屉内一律不描边；抽屉自己的左边缘 + 阴影已经交代了面板边界。
+   只删边框、保留 padding：内容位置零位移。 */
+.drawer .group {
+  border: none;
 }
 
 .group-head {
@@ -1460,17 +1550,34 @@ select {
 
 /* 主题色板（Apple Books 的 Aa 面板同款） */
 .swatches {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  /* 用 grid 定列数，**不**用 flex：flex 单行不换行，
+     7 颗 27px 圆点加 6 道 12px 间距 = 261px，抽屉实得宽度装不下，
+     最右两颗被裁到边线外（用户报的就是这个，加「石墨」之前 6 颗是 222px，正好卡住）。
+     grid 的 1fr 按实得宽度自动收窄，任何窗口宽度都不会再溢出。
+     列数要跟着主题数量走 —— 现在是 7 个。 */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 9px;
+  /* 封顶：不封顶的话 1fr 会把圆点重新撑回 27px 上下，等于没缩。
+     210px → 每颗 22.3px，比原来的 27px 小一圈，正是要的效果。 */
+  max-width: 210px;
 }
 
 .swatch {
-  width: 27px;
-  height: 27px;
-  flex: none;
+  /* 尺寸交给 grid 的列宽（1fr），自己只负责**保持正圆**。
+     这样以后再加主题只要改列数，不会重现「越加越宽、挤出边线」。 */
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  align-self: center;
   border-radius: 50%;
-  border: 1px solid var(--border-strong);
+  /* 发丝线用 inset box-shadow，**不用 border**。
+     border 会把圆环画在背景**之外**（背景只填到 padding box），
+     于是圆周上出现一圈「只有半透明环、没有底色」的带子 ——
+     在深色抽屉底上就是一圈脏灰，放大 12 倍一眼可见（用户报的就是这个）。
+     inset 环与背景同层，外缘只做一次抗锯齿，边缘就干净了。
+     尺寸不受影响：全局是 border-box。 */
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -1478,12 +1585,24 @@ select {
   transform: scale(1.07);
 }
 
+/* 选中态要在保留内环的前提下叠加外环，否则会把发丝线整个覆盖掉 */
 .swatch[data-on='true'] {
-  box-shadow: 0 0 0 2px var(--group-bg), 0 0 0 4px var(--accent);
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 0 0 2px var(--group-bg),
+    0 0 0 4px var(--accent);
 }
 
+/* ⚠️ 斜分渐变要留 1px 过渡带。
+   写成硬色标（`#fff 0 50%, #1c1c1e 50% 100%`）时，浏览器把 45° 斜边当成
+   逐像素的硬判定 —— 边缘是一道没有抗锯齿的阶梯，22px 大小下肉眼就是毛边。
+   给它 1px 的过渡，光栅器才会做插值。 */
 .swatch[data-swatch='auto'] {
-  background: linear-gradient(135deg, #ffffff 0 50%, #1c1c1e 50% 100%);
+  background: linear-gradient(
+    135deg,
+    #ffffff 0 calc(50% - 0.5px),
+    #1c1c1e calc(50% + 0.5px) 100%
+  );
 }
 
 .swatch[data-swatch='light'] {
@@ -1492,6 +1611,12 @@ select {
 
 .swatch[data-swatch='dark'] {
   background: #1c1c1e;
+}
+
+/* 石墨取它的**纸色**（不是外壳色）—— 深灰纸才是这个主题的特征，
+   跟隔壁的夜间 #1c1c1e 并排时也分得开 */
+.swatch[data-swatch='graphite'] {
+  background: #3b3b3b;
 }
 
 .swatch[data-swatch='sepia'] {
@@ -1503,9 +1628,14 @@ select {
 }
 
 /* 「自定义」那一格直接画用户当前的配色（真正的色值由组件内联给出），
-   这里只留一个兜底渐变，免得没有内联样式时它是一片白 */
+   这里只留一个兜底渐变，免得没有内联样式时它是一片白。
+   过渡带同样留 1px —— 详见 .swatch[data-swatch='auto'] 上面的说明 */
 .swatch[data-swatch='custom'] {
-  background: linear-gradient(135deg, #f4ecd8 0 46%, #4a3f35 54% 100%);
+  background: linear-gradient(
+    135deg,
+    #f4ecd8 0 calc(50% - 0.5px),
+    #4a3f35 calc(50% + 0.5px) 100%
+  );
 }
 
 /* ---------- 自定义配色 ---------- */
@@ -1527,11 +1657,15 @@ select {
    用 grid 则无论可用宽度多少都恒为一行，尺寸自己分。 */
 .paper-presets {
   display: grid;
+  /* 用 grid 定列数而不是 flex-wrap：抽屉实得宽度只有 217px，
+     flex 会在某一行悄悄换行、把面板撑破（实测溢出 81px 被裁）。
+     列数要跟着预设数量走 —— 现在是 8 颗。 */
   grid-template-columns: repeat(8, 1fr);
   gap: 6px;
 }
 
 .paper-dot {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
   min-width: 0;
@@ -1767,6 +1901,11 @@ select {
   font-size: 11.5px;
   line-height: 1.7;
   color: var(--fg-faint);
+}
+
+/* 版面宽度的实测读数（复用 .ink-hint 的观感，只收紧一点上边距） */
+.measure-hint {
+  margin-top: 7px;
 }
 
 input[type='range'] {

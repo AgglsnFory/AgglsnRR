@@ -2,7 +2,28 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
-const appWindow = getCurrentWindow()
+type Win = ReturnType<typeof getCurrentWindow>
+
+/**
+ * ⚠️ 必须在**用到时**才取窗口，不能写在模块顶层。
+ *
+ * `getCurrentWindow()` 读的是 `window.__TAURI_INTERNALS__.metadata`，在非 Tauri 环境
+ * （浏览器里开 Vite 预览、将来的 Web 构建）里会**同步 throw**。
+ * 写在模块顶层等于在「模块求值」阶段就抛 —— 整个模块图加载失败、`#root` 一片空白，
+ * 而且下面的 `fire()` 兜不住：它只能接住 promise 的 reject，接不住 import 期的同步抛错。
+ * 所以这里缓存 + 吞错，取不到就返回 null，让外壳退化成「没有窗口按钮」而不是白屏。
+ */
+let cached: Win | null | undefined
+function appWindow(): Win | null {
+  if (cached === undefined) {
+    try {
+      cached = getCurrentWindow()
+    } catch {
+      cached = null
+    }
+  }
+  return cached
+}
 
 interface Props {
   /** 左侧：书库态放品牌，阅读态放返回按钮 */
@@ -22,6 +43,12 @@ const fire = (action: () => Promise<unknown>) => {
   void action().catch(() => {})
 }
 
+/** 拿到窗口才执行；拿不到（非 Tauri 环境）就当这次点击没发生。 */
+const withWin = (fn: (w: Win) => Promise<unknown>) => {
+  const w = appWindow()
+  if (w) fire(() => fn(w))
+}
+
 export default function TitleBar({
   left,
   center,
@@ -32,15 +59,17 @@ export default function TitleBar({
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
+    const w = appWindow()
+    if (!w) return
     let unlisten: (() => void) | undefined
     const sync = () => {
-      void appWindow
+      void w
         .isMaximized()
         .then(setMaximized)
         .catch(() => {})
     }
     sync()
-    void appWindow
+    void w
       .onResized(sync)
       .then((fn) => {
         unlisten = fn
@@ -55,7 +84,7 @@ export default function TitleBar({
       data-surface={surface}
       data-hidden={hidden}
       data-tauri-drag-region
-      onDoubleClick={() => fire(() => appWindow.toggleMaximize())}
+      onDoubleClick={() => withWin((w) => w.toggleMaximize())}
     >
       <div className="titlebar-left" data-tauri-drag-region>
         {left}
@@ -73,7 +102,7 @@ export default function TitleBar({
             className="win-btn"
             aria-label="最小化"
             title="最小化"
-            onClick={() => fire(() => appWindow.minimize())}
+            onClick={() => withWin((w) => w.minimize())}
           >
             <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
               <path d="M1.5 6h9" stroke="currentColor" strokeWidth="1.1" />
@@ -83,7 +112,7 @@ export default function TitleBar({
             className="win-btn"
             aria-label={maximized ? '还原' : '最大化'}
             title={maximized ? '还原' : '最大化'}
-            onClick={() => fire(() => appWindow.toggleMaximize())}
+            onClick={() => withWin((w) => w.toggleMaximize())}
           >
             {maximized ? (
               <svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden>
@@ -101,7 +130,7 @@ export default function TitleBar({
             data-role="close"
             aria-label="关闭"
             title="关闭"
-            onClick={() => fire(() => appWindow.close())}
+            onClick={() => withWin((w) => w.close())}
           >
             <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
               <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />

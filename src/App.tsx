@@ -11,8 +11,10 @@ import { readerColorVars } from './palette'
 import { readerColors, usePrefs, useResolvedTheme } from './prefs'
 import ReaderView from './views/ReaderView'
 
-/** 自定义配色要覆盖的那几个变量（取值无关，只为拿到键名） */
-const READER_VAR_KEYS = Object.keys(readerColorVars('#ffffff', '#000000'))
+/** 自定义配色要覆盖的那几个变量（取值无关，只为拿到键名）。
+ * 必须把 accent 也传进去，否则 `--reader-accent` 不在清理名单里，
+ * 从自定义切回内置主题时会残留上一个纸色的强调色。 */
+const READER_VAR_KEYS = Object.keys(readerColorVars('#ffffff', '#000000', '#000000'))
 
 export default function App() {
   const { prefs } = usePrefs()
@@ -43,8 +45,8 @@ export default function App() {
    */
   const readerVars = useMemo(() => {
     if (prefs.theme !== 'custom') return null
-    const { paper, ink } = readerColors(prefs)
-    return readerColorVars(paper, ink)
+    const { paper, ink, accent } = readerColors(prefs)
+    return readerColorVars(paper, ink, accent)
   }, [prefs])
 
   useLayoutEffect(() => {
