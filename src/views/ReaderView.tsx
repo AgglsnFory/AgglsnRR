@@ -519,11 +519,11 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
         {drawer && (
           <div className="drawer">
+            {/* 这里原本还有一个「收起」按钮，删掉了：
+                抽屉头被顶栏压住（抽屉 y 0→47，顶栏 y 0→40），按钮根本点不到，
+                而关抽屉靠的是再点一次顶栏的「排版 / 目录 / 书签」，并不缺入口。 */}
             <div className="drawer-head">
               <span>{drawer === 'toc' ? '目录' : drawer === 'marks' ? '书签' : '排版'}</span>
-              <button className="tb-btn" onClick={() => setDrawer(null)}>
-                收起
-              </button>
             </div>
             <div className="drawer-body">
               {drawer === 'toc' &&

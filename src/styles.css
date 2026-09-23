@@ -281,6 +281,14 @@ select {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  /* 窗口最外圈的统一描边，四边都要有。
+     背景：tauri.conf.json 是 decorations:false + shadow:true —— 无边框窗口，
+     窗口那圈线由 Windows（DWM）自己画，实测只有左、右、下可见，**顶部缺一条**。
+     那三条不是我们的 CSS（整个样式表里没有任何单边 border，也没有作用于
+     .shell / .app 的 border / box-shadow / outline），所以没法靠改样式补齐，
+     只能自己接管整圈：这里画一圈，四边绝对一致，颜色随主题走。
+     全局是 border-box，加边框不会把布局撑大。 */
+  border: 1px solid var(--border-strong);
 }
 
 .app {
@@ -1433,8 +1441,10 @@ select {
 
 /* ---------- 设置 / 排版控件 ---------- */
 
+/* 全宽铺满主区。原来是 max-width: 660px，窗口一宽就变成中央一条窄带。
+   现在宽度完全交给 .scroll 的左右内边距（26px）控制，这里不再封顶。 */
 .settings {
-  max-width: 660px;
+  width: 100%;
 }
 
 .group {
@@ -1662,6 +1672,10 @@ select {
      列数要跟着预设数量走 —— 现在是 8 颗。 */
   grid-template-columns: repeat(8, 1fr);
   gap: 6px;
+  /* 封顶：.paper-dot 是 width:100% + aspect-ratio:1，方块边长**跟着容器走**。
+     设置页改成全宽后，不封顶的话 8 颗会被撑成 100px 见方的巨块。
+     240px → 每颗 25px，与抽屉里的观感一致，也与 .swatches 的 210px 同量级。 */
+  max-width: 240px;
 }
 
 .paper-dot {
