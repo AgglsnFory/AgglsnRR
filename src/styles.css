@@ -1316,6 +1316,77 @@ select {
   background: color-mix(in srgb, var(--reader-bg) 92%, transparent);
 }
 
+/* ---------- 打开前的准备态（Calibre 转换 / 转换失败） ----------
+   注意这里落在**纸张**上，所以配色走 --reader-* 而不是外壳的 --fg-*：
+   纸色可能是自定义的任意值，外壳令牌在这块区域并不成立。 */
+
+.reader-prep {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+  color: var(--reader-fg);
+}
+
+/* 转圈的颜色从纸色与字色派生，不写死 —— 深浅纸、自定义配色下都自然，
+   唯一借用的外壳令牌是强调色，那个本来就是「画在纸上的强调色」 */
+.prep-spin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--reader-fg) 22%, transparent);
+  border-top-color: var(--reader-accent, var(--accent));
+  animation: prep-spin 0.85s linear infinite;
+}
+
+@keyframes prep-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.prep-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.prep-note {
+  margin: 0;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+}
+
+/* 错误原文整段展示：后端已经把「装 Calibre + 下载地址 + 环境变量逃生口」
+   都写进消息里了，前端再概括一遍只会丢掉信息 */
+.prep-error {
+  margin: 0;
+  max-width: 460px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--reader-fg) 14%, transparent);
+  background: color-mix(in srgb, var(--reader-fg) 7%, transparent);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: left;
+  white-space: pre-wrap;
+  color: color-mix(in srgb, var(--reader-fg) 78%, transparent);
+}
+
+.reader-prep[data-failed='true'] .prep-title {
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prep-spin {
+    animation: none;
+  }
+}
+
 /* ---------- TXT / 列式分页 ---------- */
 
 .txt-scroll {
@@ -1500,6 +1571,20 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 状态小标签（设置页里「Calibre 缺失」这类）。
+   用强调色而不是新加一个「警告色」—— 一个标签不值得往 5 个主题块里各塞一套令牌，
+   而且这个提示的语义本来就是「有件事要你知道」，不是「出错了」。 */
+.pill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .field {

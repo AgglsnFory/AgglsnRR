@@ -1,16 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { CSSProperties } from 'react'
+import type { ComponentType, CSSProperties } from 'react'
 import type { Book, Bookmark } from '../api'
-import { api } from '../api'
+import { api, engineOf, needsConvert } from '../api'
+import type { Engine } from '../api'
 import { usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad } from '../readers/bookFrame'
-import EpubReader from '../readers/EpubReader'
+import FoliateReader from '../readers/FoliateReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
-import type { ReaderApi, TocItem } from '../readers/types'
+import type { ReaderApi, ReaderProps, TocItem } from '../readers/types'
 import TypeControls from '../components/TypeControls'
 import TitleBar from '../components/TitleBar'
+
+/**
+ * 格式 → 引擎的落点表。
+ * 分组本身定义在 api.ts（engineOf），这里只做「组名 → 组件」的映射，
+ * 免得同一份清单在前后两处各写一遍然后慢慢漂移。
+ */
+const ENGINES: Record<Engine, ComponentType<ReaderProps>> = {
+  foliate: FoliateReader,
+  pdf: PdfReader,
+  text: TxtReader,
+}
+
+/** 打开一本书要经过的准备阶段。见下方 prepare 的那个 effect。 */
+type Prep = { state: 'converting' | 'ready' | 'error'; message?: string }
 
 interface Props {
   book: Book
@@ -97,6 +112,11 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   /** 翻页动画。phase 0=刚插入 1=扬起 2=落下；null = 静止 */
   const [flip, setFlip] = useState<{ dir: FlipDir; phase: 0 | 1 | 2 } | null>(null)
   const [stageW, setStageW] = useState(0)
+  /** 转换重试计数：改它就重跑 prepare 的 effect */
+  const [prepTry, setPrepTry] = useState(0)
+  const [prep, setPrep] = useState<Prep>(() =>
+    needsConvert(book.format) ? { state: 'converting' } : { state: 'ready' },
+  )
 
   const stageRef = useRef<HTMLDivElement>(null)
   const latest = useRef({ locator: book.locator ?? '', percent: book.percent || 0 })
@@ -112,6 +132,41 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       .then(setMarks)
       .catch(() => {})
   }, [book.id])
+
+  /**
+   * 打开前的准备。
+   *
+   * 原生格式（epub/mobi/txt/pdf…）这里是个空操作，一次 IPC 就回来。
+   * 需要 Calibre 的格式（doc/docx/rtf/odt/chm/lit）才是真活：第一次要几秒，
+   * 之后命中缓存是毫秒级。
+   *
+   * **必须先把门关上再挂阅读器**：引擎一挂载就会去 readBytes，
+   * 那时转换还没完成，拿到的会是「这本书还没有转换完成」这个错误 ——
+   * 用户看到的就是一个莫名其妙的报错，而不是「正在转换」。
+   */
+  useEffect(() => {
+    if (!needsConvert(book.format)) {
+      setPrep({ state: 'ready' })
+      return
+    }
+    let cancelled = false
+    setPrep({ state: 'converting' })
+    // 换书时把上一本的导航与目录清掉，避免转换期间还能翻上一本
+    setNav(null)
+    setToc([])
+    api
+      .prepareBook(book.id)
+      .then(() => {
+        if (!cancelled) setPrep({ state: 'ready' })
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setPrep({ state: 'error', message: e instanceof Error ? e.message : String(e) })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [book.id, book.format, prepTry])
 
   // ---- 版面几何：整个阅读区的尺寸都从这里出，三个引擎共用 ----
   useEffect(() => {
@@ -355,10 +410,14 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   }, [showChrome, scheduleHide, hideChrome])
 
   // ---- 首次进入的翻页指引：教完自己退场 ----
+  // 计时从「书真的排好了」才开始 —— 否则转换耗时会把教学时间吃掉一半。
+  // 这里刻意读 prep.state 而不是下面那个 ready 常量：那个常量声明在渲染段，
+  // 位置比本 effect 靠后，引用它会踩 TDZ。
   useEffect(() => {
+    if (prep.state !== 'ready') return
     const t = window.setTimeout(() => setTourOn(false), TOUR_MS)
     return () => window.clearTimeout(t)
-  }, [])
+  }, [prep.state])
 
   const addMark = async () => {
     const { locator, percent: pct } = latest.current
@@ -372,9 +431,10 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     setMarks(await api.listBookmarks(book.id))
   }
 
-  const Reader =
-    book.format === 'epub' ? EpubReader : book.format === 'pdf' ? PdfReader : TxtReader
-  const showTapZones = prefs.readerMode === 'paginated'
+  const Reader = ENGINES[engineOf(book.format)]
+  const ready = prep.state === 'ready'
+  // 转换期间纸张里是空的：热区点不出东西，指引带也教不了什么，一起收起来
+  const showTapZones = prefs.readerMode === 'paginated' && ready
   const title = book.author ? `${book.title} · ${book.author}` : book.title
   // 抽屉开着时标题栏必须常驻，否则一移开鼠标就没法关掉它
   const chromeOn = chrome || drawer !== null
@@ -463,15 +523,34 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
           >
             {frame.cols === 2 && <span className="book-spine" aria-hidden />}
             <div className="reader-host">
-              <Reader
-                book={book}
-                prefs={prefs}
-                frame={frame}
-                initialLocator={book.locator}
-                onProgress={handleProgress}
-                onReady={setNav}
-                onToc={handleToc}
-              />
+              {ready ? (
+                <Reader
+                  book={book}
+                  prefs={prefs}
+                  frame={frame}
+                  initialLocator={book.locator}
+                  onProgress={handleProgress}
+                  onReady={setNav}
+                  onToc={handleToc}
+                />
+              ) : prep.state === 'converting' ? (
+                <div className="reader-prep">
+                  <span className="prep-spin" aria-hidden />
+                  <p className="prep-title">正在用 Calibre 转换…</p>
+                  <p className="prep-note">
+                    首次打开这类文档要等几秒；转好之后会缓存复用，下次是秒开。
+                  </p>
+                </div>
+              ) : (
+                <div className="reader-prep" data-failed="true">
+                  <p className="prep-title">打不开这本书</p>
+                  {/* 后端把「去哪儿装 Calibre」也写在错误里了，原样透出更省事 */}
+                  <pre className="prep-error">{prep.message}</pre>
+                  <button className="btn btn-primary" onClick={() => setPrepTry((n) => n + 1)}>
+                    重试
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 翻页的那张纸。正面=扬起的这一面，背面=落下后朝人的一面（半透，像纸透光） */}

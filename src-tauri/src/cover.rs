@@ -62,12 +62,10 @@ fn attr(chunk: &str, name: &str) -> Option<String> {
     None
 }
 
+/// OPF 里的实体还原。交给 markup 那份完整实现 —— 这里原来只认 5 个实体，
+/// 碰到 `&#233;` 这类数字实体会把原样字符串塞进书名里。
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    crate::markup::unescape(s)
 }
 
 fn tag_text(xml: &str, tag: &str) -> Option<String> {

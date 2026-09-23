@@ -129,6 +129,19 @@ pub fn find_by_path(conn: &Connection, path: &str) -> rusqlite::Result<Option<(i
     .optional()
 }
 
+/// 取「打开这本书真正需要的东西」：原文件路径、格式、mtime。
+///
+/// mtime 是给转换缓存用的 —— 缓存文件名里嵌它，源文件一改就自动不复用，
+/// 不需要额外的状态表，也就不需要 schema 迁移。
+pub fn get_source(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, String, i64)>> {
+    conn.query_row(
+        "SELECT path, format, mtime FROM books WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
 /// 插入或按路径更新。返回 (book_id, 是否新增)
 pub fn upsert_book(
     conn: &Connection,

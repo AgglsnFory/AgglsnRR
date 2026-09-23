@@ -75,7 +75,7 @@ export default function Sidebar({
       <div className="rail-section">书库</div>
       {READ_ITEMS.map(renderItem)}
       {pendingCount > 0 && (
-        <div className="nav-note" title="这些格式将在 Phase 2 接入">
+        <div className="nav-note" title="这些格式还没接入阅读引擎">
           {`${pendingCount} 本为待支持格式`}
         </div>
       )}

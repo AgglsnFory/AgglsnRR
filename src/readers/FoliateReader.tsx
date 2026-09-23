@@ -1,7 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../api'
+import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
 import type { ReaderProps, TocItem } from './types'
+
+/**
+ * foliate 引擎的阅读器。不只是 EPUB —— foliate 自己就带 MOBI/KF8/FB2/CBZ 解析，
+ * 而且它是**按文件内容嗅探**的（`isMOBI` / `isFB2` / `isZip`），不看扩展名。
+ *
+ * 所以这一层对所有 foliate 家族格式一视同仁：把字节流喂给 `view.open()` 即可。
+ * 唯一要按格式区分的是那两个**给文件起名**的地方 —— foliate 拿它当内部标识，
+ * 同时也是它报错信息里有意义的提示（别让一本 MOBI 报错时报出 .epub）。
+ */
+
+/** 有些容器给 foliate 一个贴近真实的 MIME 会更好认；其余交给内容嗅探。 */
+const MIME: Record<string, string> = {
+  epub: 'application/epub+zip',
+  mobi: 'application/x-mobipocket-ebook',
+  azw3: 'application/x-mobipocket-ebook',
+  azw: 'application/x-mobipocket-ebook',
+  prc: 'application/x-mobipocket-ebook',
+  fb2: 'application/x-fictionbook+xml',
+  cbz: 'application/vnd.comicbook+zip',
+}
 
 function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
   for (const item of items ?? []) {
@@ -19,7 +39,7 @@ function cfiOf(detail: any): string {
   return typeof detail?.cfi === 'string' ? detail.cfi : ''
 }
 
-export default function EpubReader({
+export default function FoliateReader({
   book,
   prefs,
   frame,
@@ -55,7 +75,12 @@ export default function EpubReader({
     void (async () => {
       try {
         const bytes = await api.readBytes(book.id)
-        const file = new File([bytes], `${book.title}.epub`, { type: 'application/epub+zip' })
+        // 需要 Calibre 转换的格式，后端在 readBytes 里递上来的已经是转换产物，
+        // 名字要按 EPUB 起；foliate 原生支持的格式则保留真实扩展名。
+        const ext = needsConvert(book.format) ? 'epub' : book.format
+        const file = new File([bytes], `${book.title}.${ext}`, {
+          type: MIME[ext] ?? 'application/octet-stream',
+        })
         const foliate: any = await import('foliate-js/view.js')
         if (cancelled) return
 

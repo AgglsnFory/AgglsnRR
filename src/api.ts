@@ -30,11 +30,58 @@ export interface ScanSummary {
   failed: number
 }
 
+// ---- 阅读引擎分组 ----
+// 四类格式走四条路，路由点是 engineOf() / needsConvert()：
+//   foliate   zip / PalmDB 容器。foliate 自带 EPUB、MOBI/KF8、FB2、CBZ 解析，
+//             而且按**内容**嗅探而不是按扩展名，所以这一组可以直接喂字节流。
+//   pdf       pdf.js 逐页光栅化。
+//   文本      txt / md / html。后两个的标记由后端先剥掉（见 markup.rs），
+//             前端拿到的已经是纯文本。
+//   转换      foliate 读不了的，先用 Calibre 的 ebook-convert 转成 EPUB 再读。
+export const FOLIATE_FORMATS = ['epub', 'mobi', 'azw3', 'azw', 'prc', 'fb2', 'cbz']
+export const PDF_FORMATS = ['pdf']
+export const TEXT_FORMATS = ['txt', 'md', 'markdown', 'html', 'htm']
+export const CONVERT_FORMATS = ['doc', 'docx', 'rtf', 'odt', 'chm', 'lit']
+
+export type Engine = 'foliate' | 'pdf' | 'text'
+
 /** 已接入阅读引擎的格式。其余格式会被收进书库但标记为「待支持」。 */
-export const READABLE_FORMATS = ['epub', 'txt', 'pdf']
+export const READABLE_FORMATS = [
+  ...FOLIATE_FORMATS,
+  ...PDF_FORMATS,
+  ...TEXT_FORMATS,
+  ...CONVERT_FORMATS,
+]
 
 export function isReadable(format: string): boolean {
-  return READABLE_FORMATS.includes(format)
+  return READABLE_FORMATS.includes(format.toLowerCase())
+}
+
+/** 这个格式该交给哪个引擎。未知格式回落到 foliate —— 它会自己嗅探内容。 */
+export function engineOf(format: string): Engine {
+  const f = format.toLowerCase()
+  if (PDF_FORMATS.includes(f)) return 'pdf'
+  if (TEXT_FORMATS.includes(f)) return 'text'
+  return 'foliate'
+}
+
+/** 是否必须先过一遍 Calibre。 */
+export function needsConvert(format: string): boolean {
+  return CONVERT_FORMATS.includes(format.toLowerCase())
+}
+
+/** `prepare_book` 的结果。`state` 取值见后端 PrepareResult。 */
+export interface PrepareResult {
+  state: 'native' | 'cached' | 'converted'
+  converter: string | null
+}
+
+/** Calibre 探测结果，设置页用它说明「转换引擎到底有没有装好」。 */
+export interface ConverterStatus {
+  available: boolean
+  path: string | null
+  formats: string[]
+  download: string
 }
 
 export const api = {
@@ -47,6 +94,13 @@ export const api = {
   removeBook: (id: number) => invoke<Book[]>('remove_book', { id }),
   readBytes: (id: number) => invoke<ArrayBuffer>('read_book_bytes', { id }),
   readText: (id: number) => invoke<string>('read_book_text', { id }),
+  /**
+   * 打开前的准备。原生格式是空操作；需要 Calibre 的格式在这里同步转完。
+   * 必须在 readBytes 之前调用，否则拿不到转换产物。
+   */
+  prepareBook: (id: number) => invoke<PrepareResult>('prepare_book', { id }),
+  converterStatus: () => invoke<ConverterStatus>('converter_status'),
+  clearConverterCache: () => invoke<number>('clear_converter_cache'),
   /** 没有封面时后端返回零长度字节流。 */
   getCover: (id: number) => invoke<ArrayBuffer>('get_cover', { id }),
   saveProgress: (id: number, locator: string | null, percent: number) =>

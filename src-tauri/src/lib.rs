@@ -1,5 +1,8 @@
+mod convert;
 mod cover;
 mod db;
+mod markup;
+mod mobi;
 mod scanner;
 mod text;
 
@@ -21,16 +24,12 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 pub struct AppState {
     db: Mutex<Connection>,
     covers: PathBuf,
+    /// Calibre 转换产物的缓存目录（见 convert.rs）
+    converted: PathBuf,
 }
 
 fn db_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
     state.db.lock().map_err(|_| "书库数据库忙".to_string())
-}
-
-fn book_path(state: &AppState, id: i64) -> Res<String> {
-    let conn = db_lock(state)?;
-    let book = db::get_book(&conn, id).map_err(err)?;
-    Ok(book.ok_or_else(|| "书不存在".to_string())?.path)
 }
 
 #[derive(Serialize, Default)]
@@ -51,7 +50,11 @@ impl ScanSummary {
     }
 }
 
-/// 扫描目录 → 入库。EPUB 顺带读内嵌元数据与封面；已有封面的书不再重复解包。
+/// 扫描目录 → 入库。
+///
+/// EPUB / MOBI / AZW3 能**就地**解出内嵌元数据与封面；DOC 之类要转完才有
+/// —— 那属于「打开时」的事，不放进扫描阶段（否则加一个装满 word 文档的目录
+/// 会卡到用户以为程序死了）。已有封面的书不再重复解包。
 fn ingest(state: &AppState, root: &str) -> Res<ScanSummary> {
     let mut summary = ScanSummary {
         indexed: 0,
@@ -70,17 +73,28 @@ fn ingest(state: &AppState, root: &str) -> Res<ScanSummary> {
         let mut author = file.author.clone();
         let mut cover: Option<(String, Vec<u8>)> = None;
 
-        if needs_meta && file.format == "epub" {
+        let embedded = matches!(file.format.as_str(), "epub" | "mobi" | "azw3" | "azw" | "prc");
+        if needs_meta && embedded {
             match std::fs::read(&file.path) {
                 Ok(data) => {
-                    if let Some(meta) = cover::read_epub(&data) {
-                        if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
+                    // EPUB 是 zip+OPF，MOBI 家族是 PalmDB+EXTH，两套解析各管一段。
+                    // MOBI 那支先按**内容**确认一次：扩展名会骗人，
+                    // 一个后缀写 .azw 的文件里完全可能是别的东西。
+                    let meta = if file.format == "epub" {
+                        cover::read_epub(&data).map(|m| (m.title, m.author, m.cover))
+                    } else if mobi::is_mobi(&data) {
+                        mobi::read_mobi(&data).map(|m| (m.title, m.author, m.cover))
+                    } else {
+                        None
+                    };
+                    if let Some((t, a, c)) = meta {
+                        if let Some(t) = t.filter(|t| !t.trim().is_empty()) {
                             title = t;
                         }
-                        if let Some(a) = meta.author.filter(|a| !a.trim().is_empty()) {
+                        if let Some(a) = a.filter(|a| !a.trim().is_empty()) {
                             author = Some(a);
                         }
-                        cover = meta.cover;
+                        cover = c;
                     }
                 }
                 Err(_) => summary.failed += 1,
@@ -175,18 +189,51 @@ fn remove_book(state: State<'_, AppState>, id: i64) -> Res<Vec<Book>> {
     db::list_books(&conn).map_err(err)
 }
 
+/// 取一本书的 (原文件路径, 格式, mtime)。
+fn source_of(state: &AppState, id: i64) -> Res<(String, String, i64)> {
+    let conn = db_lock(state)?;
+    db::get_source(&conn, id)
+        .map_err(err)?
+        .ok_or_else(|| "书不存在".to_string())
+}
+
+/// 真正喂给阅读引擎的字节流。
+///
+/// 需要转换的格式走缓存 —— 这里**不做转换**。转换要好几秒，塞进「读字节」
+/// 这个纯粹的动作里，调用方就分不清自己是在读盘还是在等 Calibre，
+/// 也没法给出「正在转换…」的界面。转换统一由 `prepare_book` 负责。
+fn payload(state: &AppState, id: i64) -> Res<Vec<u8>> {
+    let (path, format, mtime) = source_of(state, id)?;
+    let target = if convert::needs_convert(&format) {
+        let file = convert::cache_file(&state.converted, id, mtime);
+        if !file.is_file() {
+            return Err("这本书还没有转换完成".to_string());
+        }
+        file
+    } else {
+        PathBuf::from(path)
+    };
+    std::fs::read(&target).map_err(|e| format!("读取文件失败：{e}"))
+}
+
 #[tauri::command]
 fn read_book_bytes(state: State<'_, AppState>, id: i64) -> Res<tauri::ipc::Response> {
-    let path = book_path(&state, id)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(tauri::ipc::Response::new(payload(&state, id)?))
 }
 
 #[tauri::command]
 fn read_book_text(state: State<'_, AppState>, id: i64) -> Res<String> {
-    let path = book_path(&state, id)?;
+    let (path, format, _) = source_of(&state, id)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
-    Ok(text::decode(&bytes))
+    let text = text::decode(&bytes);
+    // HTML / Markdown 先剥标记。这一层刻意放在后端：Phase 2 的全文检索要拿
+    // 「已经剥好的正文」建索引，两处共用一份实现，才不会出现
+    //「搜得到的字、阅读时看不到」这种鬼故事。
+    Ok(match format.as_str() {
+        "html" | "htm" => markup::html_to_text(&text),
+        "md" | "markdown" => markup::md_to_text(&text),
+        _ => text,
+    })
 }
 
 /// 无封面时返回空字节流。`Option<Response>` 不满足 Tauri 的 IPC trait 约束，
@@ -203,6 +250,96 @@ fn get_cover(state: State<'_, AppState>, id: i64) -> Res<tauri::ipc::Response> {
         Ok(bytes) => Ok(tauri::ipc::Response::new(bytes)),
         Err(_) => Ok(empty()),
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareResult {
+    /// `native` = 原生就能读；`cached` = 命中已有缓存；`converted` = 这次刚转完
+    state: String,
+    /// 本次实际用到的转换器路径（供设置页展示「引擎来自哪里」）
+    converter: Option<String>,
+}
+
+/// 打开前的准备。原生格式直接返回；需要转换的在这里同步转完再返回。
+///
+/// 标 `async` 是必须的：Calibre 冷启动要几秒，普通命令跑在主线程上，
+/// 会把整个界面冻住 —— 用户看到的就是「点了书没反应」。
+///
+/// ⚠️ 缓存的失效判据是**库里的 mtime**，而这个 mtime 只在扫描时更新。
+/// 所以「改了 docx 但没重新扫描」会继续吃到旧产物 —— 这是引用式书库
+/// 一贯的语义（书库是快照，改动靠重新扫描拾取），不是这里的疏漏，
+/// 设置页有「重新扫描」按钮。刻意不用源文件的实时 mtime：
+/// 网盘/备份客户端会常常 touch mtime，那样会变成每次打开都重转一遍。
+#[tauri::command(async)]
+fn prepare_book(state: State<'_, AppState>, id: i64) -> Res<PrepareResult> {
+    let (path, format, mtime) = source_of(&state, id)?;
+
+    if !convert::needs_convert(&format) {
+        return Ok(PrepareResult {
+            state: "native".to_string(),
+            converter: None,
+        });
+    }
+
+    let cached = convert::cache_file(&state.converted, id, mtime);
+    if cached.is_file() {
+        return Ok(PrepareResult {
+            state: "cached".to_string(),
+            converter: None,
+        });
+    }
+
+    let exe = convert::find().ok_or_else(|| {
+        format!(
+            "{} 要先转成 EPUB 才能读，但没有检测到 Calibre。\n\
+             装上 Calibre 后重开本应用即可（下载：{}）。\n\
+             装在非常规位置的话，设环境变量 BOOKSHELF_CALIBRE 指向 ebook-convert 也行。",
+            format.to_uppercase(),
+            convert::DOWNLOAD
+        )
+    })?;
+
+    convert::convert(&exe, &path, &cached)?;
+    Ok(PrepareResult {
+        state: "converted".to_string(),
+        converter: Some(exe.to_string_lossy().into_owned()),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConverterStatus {
+    available: bool,
+    path: Option<String>,
+    /// 需要转换才能读的扩展名 —— 设置页直接展示，避免与后端列表漂移
+    formats: Vec<String>,
+    download: String,
+}
+
+#[tauri::command]
+fn converter_status() -> ConverterStatus {
+    let found = convert::find();
+    ConverterStatus {
+        available: found.is_some(),
+        path: found.map(|p| p.to_string_lossy().into_owned()),
+        formats: convert::CONVERTIBLE.iter().map(|s| s.to_string()).collect(),
+        download: convert::DOWNLOAD.to_string(),
+    }
+}
+
+/// 清空转换缓存。纯缓存，删掉只会让下次打开重转一遍。
+#[tauri::command]
+fn clear_converter_cache(state: State<'_, AppState>) -> Res<usize> {
+    let mut removed = 0;
+    if let Ok(entries) = std::fs::read_dir(&state.converted) {
+        for entry in entries.flatten() {
+            if std::fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -267,11 +404,26 @@ pub fn run() {
         .setup(|app| {
             let dir = data_dir(app.handle());
             let covers = dir.join("covers");
+            let converted = dir.join("converted");
             std::fs::create_dir_all(&covers)?;
+            std::fs::create_dir_all(&converted)?;
+
+            // 收尾上一次异常退出留下的 `.part`。它们是没转完的半成品，
+            // 复用会让用户每次打开都失败（见 convert::convert 的注释）。
+            if let Ok(entries) = std::fs::read_dir(&converted) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().map(|e| e == "part").unwrap_or(false) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+
             let conn = db::open(&dir.join("library.db"))?;
             app.manage(AppState {
                 db: Mutex::new(conn),
                 covers,
+                converted,
             });
             Ok(())
         })
@@ -286,6 +438,9 @@ pub fn run() {
             read_book_bytes,
             read_book_text,
             get_cover,
+            prepare_book,
+            converter_status,
+            clear_converter_cache,
             save_progress,
             list_bookmarks,
             add_bookmark,

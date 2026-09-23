@@ -114,7 +114,7 @@ export default function App() {
 
   const openBook = async (book: Book) => {
     if (!isReadable(book.format)) {
-      notify(`${book.format.toUpperCase()} 将在 Phase 2 接入，暂时打不开`)
+      notify(`${book.format.toUpperCase()} 还没接入阅读引擎，暂时打不开`)
       return
     }
     try {
@@ -190,6 +190,7 @@ export default function App() {
                 onAddDir={addDir}
                 onRemoveDir={removeDir}
                 onRescan={rescan}
+                onNotify={notify}
               />
             </div>
           ) : (
