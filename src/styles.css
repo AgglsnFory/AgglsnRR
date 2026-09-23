@@ -1,0 +1,1626 @@
+/* ==========================================================================
+   书架 · 视觉系统
+   参照 macOS「图书」(Apple Books)：
+     浅灰侧栏/标题栏 + 纯白内容区 + 系统蓝强调色
+     阅读态 = 深色桌面 + 居中纸张 + 中缝书脊 + 双页对开
+     阅读区配色由 cssVar 从本文件读取 —— 本文件是配色的**唯一来源**，改这里即全局生效。
+   ========================================================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---------- 主题令牌 ----------
+   每个主题给出完整一套：外壳（rail/bg/surface/…）+ 阅读面（desk/paper/spine/投影）
+   + 标题栏。新增主题照抄这四组即可。 */
+
+[data-theme='light'] {
+  --rail: #f2f2f4;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --group-bg: #ffffff;
+  --seg-bg: rgba(120, 120, 128, 0.12);
+  --thumb: #ffffff;
+  --fg: #1d1d1f;
+  --fg-muted: #6e6e73;
+  --fg-faint: #8e8e93;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --hover: rgba(0, 0, 0, 0.045);
+  --active: rgba(0, 0, 0, 0.08);
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --on-accent: #ffffff;
+  --titlebar-bg: #f2f2f4;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.09), 0 6px 14px rgba(0, 0, 0, 0.08);
+  --cover-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.13), 0 16px 30px rgba(0, 0, 0, 0.15);
+  --cover-hairline: rgba(0, 0, 0, 0.1);
+  --cover-ph: linear-gradient(158deg, #f8f8fa 0%, #e9e9ee 100%);
+  --chrome-bg: rgba(255, 255, 255, 0.76);
+  --reader-bg: #ffffff;
+  --reader-fg: #1d1d1f;
+  --reader-desk: #ececed;
+  --spine-ink: rgba(0, 0, 0, 0.055);
+  /* 装订线要贯穿整张纸，浓度就得跟另外两个亮色主题（米色 / 绿色）对齐到 0.1 ——
+     7.5% 在日间纸色上基本看不出「接上了没有」，那贯穿就白做了。 */
+  --spine-line: rgba(0, 0, 0, 0.1);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 18px 44px rgba(0, 0, 0, 0.16);
+  --scroll-thumb: rgba(0, 0, 0, 0.18);
+  --scroll-thumb-hover: rgba(0, 0, 0, 0.3);
+  --toast-bg: rgba(28, 28, 30, 0.92);
+  --toast-fg: #ffffff;
+}
+
+[data-theme='dark'] {
+  --rail: #1c1c1e;
+  --bg: #1c1c1e;
+  --surface: #2c2c2e;
+  --group-bg: #2c2c2e;
+  --seg-bg: rgba(120, 120, 128, 0.26);
+  --thumb: #636366;
+  --fg: #f2f2f7;
+  --fg-muted: #9e9ea4;
+  --fg-faint: #7c7c82;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.1);
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.22);
+  --on-accent: #ffffff;
+  --titlebar-bg: #1c1c1e;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.36);
+  --cover-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.55), 0 18px 34px rgba(0, 0, 0, 0.5);
+  --cover-hairline: rgba(255, 255, 255, 0.14);
+  --cover-ph: linear-gradient(158deg, #3a3a3c 0%, #2a2a2c 100%);
+  --chrome-bg: rgba(28, 28, 30, 0.74);
+  --reader-bg: #16181c;
+  --reader-fg: #d9d7d2;
+  --reader-desk: #0c0d0f;
+  --spine-ink: rgba(0, 0, 0, 0.42);
+  --spine-line: rgba(255, 255, 255, 0.05);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 20px 46px rgba(0, 0, 0, 0.5);
+  --scroll-thumb: rgba(255, 255, 255, 0.22);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.36);
+  --toast-bg: rgba(58, 58, 60, 0.94);
+  --toast-fg: #ffffff;
+}
+
+[data-theme='sepia'] {
+  --rail: #ece1c9;
+  --bg: #f7f1e3;
+  --surface: #fdf8ee;
+  --group-bg: #fdf8ee;
+  --seg-bg: rgba(74, 63, 53, 0.1);
+  --thumb: #fffdf7;
+  --fg: #4a3f35;
+  --fg-muted: #857666;
+  --fg-faint: #a89a85;
+  --border: rgba(74, 63, 53, 0.14);
+  --border-strong: rgba(74, 63, 53, 0.26);
+  --hover: rgba(74, 63, 53, 0.06);
+  --active: rgba(74, 63, 53, 0.11);
+  --accent: #b3651f;
+  --accent-soft: rgba(179, 101, 31, 0.14);
+  --on-accent: #fffaf3;
+  --titlebar-bg: #ece1c9;
+  --cover-shadow: 0 1px 2px rgba(74, 63, 53, 0.16), 0 6px 14px rgba(74, 63, 53, 0.13);
+  --cover-shadow-hover: 0 2px 6px rgba(74, 63, 53, 0.2), 0 16px 30px rgba(74, 63, 53, 0.2);
+  --cover-hairline: rgba(74, 63, 53, 0.16);
+  --cover-ph: linear-gradient(158deg, #fbf5e8 0%, #ecdfc4 100%);
+  --chrome-bg: rgba(247, 241, 227, 0.8);
+  --reader-bg: #f4ecd8;
+  --reader-fg: #4a3f35;
+  --reader-desk: #e0d3b6;
+  --spine-ink: rgba(74, 63, 53, 0.07);
+  --spine-line: rgba(74, 63, 53, 0.1);
+  --page-shadow: 0 1px 2px rgba(74, 63, 53, 0.16), 0 18px 44px rgba(74, 63, 53, 0.2);
+  --scroll-thumb: rgba(74, 63, 53, 0.2);
+  --scroll-thumb-hover: rgba(74, 63, 53, 0.32);
+  --toast-bg: rgba(58, 47, 38, 0.93);
+  --toast-fg: #fdf8ee;
+}
+
+[data-theme='green'] {
+  --rail: #cfdfc6;
+  --bg: #e5edde;
+  --surface: #eff5e9;
+  --group-bg: #eff5e9;
+  --seg-bg: rgba(47, 59, 43, 0.1);
+  --thumb: #f9fcf6;
+  --fg: #2f3b2b;
+  --fg-muted: #61705a;
+  --fg-faint: #8b9983;
+  --border: rgba(47, 59, 43, 0.14);
+  --border-strong: rgba(47, 59, 43, 0.26);
+  --hover: rgba(47, 59, 43, 0.06);
+  --active: rgba(47, 59, 43, 0.11);
+  --accent: #3f7a2e;
+  --accent-soft: rgba(63, 122, 46, 0.14);
+  --on-accent: #f7fbf4;
+  --titlebar-bg: #cfdfc6;
+  --cover-shadow: 0 1px 2px rgba(47, 59, 43, 0.16), 0 6px 14px rgba(47, 59, 43, 0.13);
+  --cover-shadow-hover: 0 2px 6px rgba(47, 59, 43, 0.2), 0 16px 30px rgba(47, 59, 43, 0.2);
+  --cover-hairline: rgba(47, 59, 43, 0.16);
+  --cover-ph: linear-gradient(158deg, #f1f6eb 0%, #d9e6d0 100%);
+  --chrome-bg: rgba(229, 237, 222, 0.8);
+  --reader-bg: #dfead9;
+  --reader-fg: #33402f;
+  --reader-desk: #ccdac3;
+  --spine-ink: rgba(47, 59, 43, 0.07);
+  --spine-line: rgba(47, 59, 43, 0.1);
+  --page-shadow: 0 1px 2px rgba(47, 59, 43, 0.16), 0 18px 44px rgba(47, 59, 43, 0.2);
+  --scroll-thumb: rgba(47, 59, 43, 0.2);
+  --scroll-thumb-hover: rgba(47, 59, 43, 0.32);
+  --toast-bg: rgba(42, 54, 38, 0.93);
+  --toast-fg: #f2f8ee;
+}
+
+/* ---------- 基础控件 ---------- */
+
+button {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+.shell {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.app {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+/* ---------- 标题栏 ----------
+   取代系统标题栏：整条可拖拽、双击最大化、配色跟随主题。
+   chrome = 与侧栏同色（书库态）；desk = 融进阅读底色（阅读态），
+   所以阅读时整扇窗看起来只有「桌面 + 一张纸」。 */
+
+.titlebar {
+  position: relative;
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--titlebar-bg);
+  transition: transform 0.26s ease, opacity 0.26s ease;
+}
+
+/* 阅读态：标题栏**浮在**阅读面之上，不占布局 ——
+   所以收起时不留缝，整扇窗就是一张干净的纸。磨砂是为了滑出滑入不突兀。
+   底色取纸色而不是桌面色：全屏阅读下已经没有书桌了。 */
+.titlebar[data-surface='desk'] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  color: var(--reader-fg);
+  background: color-mix(in srgb, var(--reader-bg) 82%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 沉浸：整条滑出画面。唤出**只认窗口顶端那条 64px 热区**（父级负责），
+   指针进到别处一律不打扰 —— 不然鼠标随便一动标题栏就闪出来，很吵。
+   窗口键也一起藏：指针移到顶端就能唤回，不必留一条常驻的干扰。 */
+.titlebar[data-hidden='true'] {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+
+.titlebar-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 40%;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.brand-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.titlebar .rail-mark {
+  width: 19px;
+  height: 19px;
+}
+
+.titlebar-right {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+/* 书库态：白底上的灰按钮；阅读态：桌面底色上的按钮，用 --fg-muted 两套都成立 */
+.titlebar-actions .tb-btn,
+.titlebar-left .tb-btn {
+  color: var(--fg-muted);
+}
+
+.titlebar-actions .tb-btn:hover,
+.titlebar-left .tb-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.titlebar-actions .tb-btn[data-on='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tb-btn:disabled:hover {
+  background: none;
+  color: var(--fg-muted);
+}
+
+.win-controls {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+.win-btn {
+  width: 44px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.win-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.win-btn[data-role='close']:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+/* ---------- 侧栏 ---------- */
+
+.rail {
+  width: 216px;
+  flex: none;
+  background: var(--rail);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 10px;
+  overflow-y: auto;
+}
+
+.rail-mark {
+  position: relative;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #4aa3ff 0%, #0a6fe0 100%);
+  box-shadow: 0 1px 2px rgba(0, 90, 200, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.rail-mark::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 5px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.rail-section {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+  padding: 14px 9px 5px;
+}
+
+.rail-section:first-of-type {
+  padding-top: 6px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--fg);
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nav-item:hover:not([data-active='true']) {
+  background: var(--hover);
+}
+
+.nav-item[data-active='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.nav-glyph {
+  width: 16px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.75;
+}
+
+.nav-item[data-active='true'] .nav-glyph {
+  opacity: 1;
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-count {
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item[data-active='true'] .nav-count {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.nav-note {
+  font-size: 11px;
+  color: var(--fg-faint);
+  padding: 5px 9px 2px;
+  line-height: 1.5;
+}
+
+.nav-action {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.rail-spacer {
+  flex: 1;
+  min-height: 12px;
+}
+
+.rail-footer {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.rail-dir {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-faint);
+  padding: 3px 9px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 主区 ---------- */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 26px 12px;
+  flex: none;
+}
+
+.topbar .count {
+  font-size: 12px;
+  color: var(--fg-faint);
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.search {
+  flex: none;
+  width: 190px;
+  height: 28px;
+  padding: 0 12px 0 29px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.4'/%3E%3Cpath d='M10.5 10.5 14 14'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 9px center;
+  background-size: 14px 14px;
+  outline: none;
+  font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, width 0.22s ease;
+}
+
+.search::placeholder {
+  color: var(--fg-faint);
+}
+
+.search:focus {
+  width: 240px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.05);
+  transition: background 0.12s ease;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn:active {
+  background: var(--active);
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.btn-primary:hover {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn:disabled:hover {
+  background: var(--surface);
+}
+
+.btn-primary:disabled:hover {
+  background: var(--accent);
+}
+
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 26px 40px;
+}
+
+/* ---------- 封面墙 ---------- */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 30px 22px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.card-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--cover-shadow), 0 0 0 1px var(--cover-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.card:hover .card-cover {
+  box-shadow: var(--cover-shadow-hover), 0 0 0 1px var(--cover-hairline);
+  transform: translateY(-2px);
+}
+
+.card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.card-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  background: var(--cover-ph);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  word-break: break-word;
+}
+
+.card-badge {
+  position: absolute;
+  bottom: 11px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card:hover .card-badge,
+.card-badge[data-pending='true'] {
+  opacity: 1;
+}
+
+.card-badge[data-pending='true'] {
+  background: rgba(120, 120, 128, 0.82);
+}
+
+.card-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card:hover .card-tools {
+  opacity: 1;
+}
+
+.card-tool {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  color: #fff;
+  background: rgba(20, 20, 22, 0.55);
+  transition: background 0.12s ease;
+}
+
+.card-tool:hover {
+  background: rgba(20, 20, 22, 0.85);
+}
+
+.card-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.card-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  padding: 0 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-sub {
+  font-size: 12px;
+  color: var(--fg-faint);
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: -4px;
+}
+
+.card[data-dim='true'] .card-cover {
+  opacity: 0.7;
+}
+
+/* ---------- 阅读器 ----------
+   三段式：标题栏（桌面色）→ 桌面 → 居中的纸张 → 纸张里的正文。
+   纸张尺寸由 bookFrame.ts 算出，EPUB / TXT / PDF 共用同一份几何。 */
+
+.reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* 全屏阅读：纸张就是整扇窗，底色也用纸色 —— 万一有半像素的缝也看不出来 */
+  background: var(--reader-bg);
+  color: var(--reader-fg);
+}
+
+.reader-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.book-area {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  /* 全屏：上下左右都不留书桌边，纸张铺满整扇窗 */
+  padding: 0;
+}
+
+/* 纸张：铺满整扇窗，所以既没有圆角也没有投影 ——
+   一张贴满窗口的纸再切圆角会很怪。
+   overflow:hidden 兼两个职责：裁掉分栏溢出的列，以及裁掉翻页时飞出纸面的那张纸 */
+.book-frame {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  background: var(--reader-bg);
+  overflow: hidden;
+}
+
+/* 只在翻页那一刻开 3D 透视。常驻会把正文也推进合成层，字可能发虚 */
+.book-frame[data-flipping='true'] {
+  perspective: 2400px;
+}
+
+/* ---------- 翻页：一张纸在 3D 里绕轴翻过去 ----------
+   刻意**不用**横向平移。平移是幻灯片；翻书是「纸立起来 → 转过去 → 落下」，
+   中途看得见厚度、折缝阴影和纸的透光。
+
+   几何：双页时翻的是右半页，轴在它的左缘（正是书脊）；
+        单页时翻整页，下一页绕左缘转走、上一页绕右缘倒回来。
+   换页发生在纸转到侧面的那一刻（rotateY = ±90°，投影宽度为零），
+   所以内容切换本身看不见 —— 这是整个动画能成立的关键。 */
+
+.flip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  pointer-events: none;
+  transform: rotateY(0deg);
+  will-change: transform, opacity;
+}
+
+.flip[data-dir='next'] {
+  --flip-sign: -1;
+}
+
+.flip[data-dir='prev'] {
+  --flip-sign: 1;
+}
+
+.flip[data-halves='2'][data-dir='next'] {
+  left: 50%;
+  right: 0;
+  transform-origin: left center;
+}
+
+.flip[data-halves='2'][data-dir='prev'] {
+  left: 0;
+  right: 50%;
+  transform-origin: right center;
+}
+
+.flip[data-halves='1'][data-dir='next'] {
+  left: 0;
+  right: 0;
+  transform-origin: left center;
+}
+
+.flip[data-halves='1'][data-dir='prev'] {
+  left: 0;
+  right: 0;
+  transform-origin: right center;
+}
+
+.flip[data-phase='1'],
+.flip[data-phase='2'] {
+  transition: transform var(--flip-ms, 230ms) cubic-bezier(0.4, 0.02, 0.6, 0.98);
+}
+
+.flip[data-phase='1'] {
+  transform: rotateY(calc(var(--flip-sign) * 90deg));
+}
+
+.flip[data-phase='2'] {
+  transform: rotateY(calc(var(--flip-sign) * 180deg));
+}
+
+/* 正反面**不做**翻牌卡片那套（背面 rotateY(180deg) + backface-visibility: hidden）。
+   实测在 `preserve-3d` + `will-change` 下这套会失效：背面在父级转到 -125° 时
+   被整个剔除、一帧都不画（sRGB 层面量过：背面改成纯红，红像素占比 0.0%）。
+   反正正反面是**按相位轮流出现**的，背面没有必要反向旋转 ——
+   两个同向的平面层，每帧只让一个可见，既确定又省事。
+   交接点用 visibility 瞬时切换，而它正好落在纸侧对人（±90°）的一瞬，
+   那时投影宽度为零，切换本身看不见。
+
+   .flip 也不再需要 preserve-3d：两个面都是平的，让它们先合成进 .flip 的平面、
+   再由父级的 perspective 统一投影，结果反而更像一张刚体纸。 */
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+}
+
+/* 正面（扬起的这一面）：一整张不透明纸 + 靠轴一侧的折缝影。
+   折缝影是「纸立起来了」最重要的线索 —— 没有它，转动看着像色块在飘。 */
+.flip-front {
+  visibility: visible;
+  background:
+    linear-gradient(90deg, var(--spine-ink), transparent 30%),
+    linear-gradient(14deg, color-mix(in srgb, var(--reader-fg) 4%, transparent), transparent 48%),
+    var(--reader-bg);
+}
+
+.flip[data-dir='prev'] .flip-front {
+  background:
+    linear-gradient(270deg, var(--spine-ink), transparent 30%),
+    linear-gradient(-14deg, color-mix(in srgb, var(--reader-fg) 4%, transparent), transparent 48%),
+    var(--reader-bg);
+}
+
+/* 背面（落下后朝人这一面）：几乎是纸，只透一点点 ——
+   读起来是「纸压下来，底下的字隐隐透出来」。
+   淡出挂在背面自己身上、**不挂容器**：容器一旦带 opacity，整层连同变换会被
+   压进一个合成层，叠加结果就不受控了（实测：容器带 opacity 时这块纸变成完全不透明）。 */
+.flip-back {
+  visibility: hidden;
+  opacity: 1;
+  background:
+    linear-gradient(90deg, var(--spine-ink), transparent 30%),
+    color-mix(in srgb, var(--reader-bg) 78%, transparent);
+}
+
+.flip[data-dir='prev'] .flip-back {
+  background:
+    linear-gradient(270deg, var(--spine-ink), transparent 30%),
+    color-mix(in srgb, var(--reader-bg) 78%, transparent);
+}
+
+/* 90° 那一瞬交接正反面：投影宽度为零，切换看不见。
+   背面随即开始淡出，于是「纸压下来 → 底下的字浮上来」是连续的，不会啪一下换页。 */
+.flip[data-phase='2'] .flip-front {
+  visibility: hidden;
+}
+
+.flip[data-phase='2'] .flip-back {
+  visibility: visible;
+  opacity: 0;
+  transition: opacity 120ms ease 110ms;
+}
+
+/* 中缝：左右对称的柔光 + 一条发丝线。纸张就是在中间「卷」下去的。
+   宽度由 ReaderView 按 bookFrame 的 GUTTER 注入（中缝再宽，光晕也要能盖住它） */
+.book-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--spine-w, 96px);
+  transform: translateX(-50%);
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--spine-ink) 46%,
+    var(--spine-ink) 54%,
+    transparent 100%
+  );
+}
+
+/* 中缝的装订线：**贯穿整张纸**，从纸张顶端一路到纸张底端。
+   曾经只画 5%~95%，上下各断 33px —— 在满屏的纸上看着像没接上。 */
+.book-spine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--spine-line);
+}
+
+/* 纸张里真正放内容的那块。top 由 ReaderView 注入 --page-top-pad ——
+   顶部光学补偿，见 bookFrame.opticalTopPad()。
+   ⚠️ 偏移的是这一层（foliate 宿主的父级），不是 foliate 宿主自己：
+   宿主高度一变，foliate 的 ResizeObserver 就会重排，栏高永远自洽。 */
+.reader-host {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: var(--page-top-pad, 0px);
+  overflow: hidden;
+}
+
+.reader-host > * {
+  width: 100%;
+  height: 100%;
+}
+
+.reader-fill {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.icon-btn[data-on='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.reader-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 15;
+  background: color-mix(in srgb, var(--reader-fg) 12%, transparent);
+}
+
+.reader-foot i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.reader-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 16;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+
+/* 沉浸时连进度数字一起收起，只留底部那条发丝进度线。
+   指引期同样收起 —— 它和底部那行说明会重叠，而且刚进门不需要看百分比。 */
+.reader[data-chrome='off'] .reader-hint,
+.reader[data-tour='on'] .reader-hint {
+  opacity: 0;
+}
+
+/* 翻页热区：宽度由 ReaderView 按 bookFrame.outerPad 注入（= 纸张外缘到正文
+   之间那条空白带）。热区**只铺在这条空白上**，所以永远压不到字 ——
+   中间整块正文完整留给划词与选择。
+
+   顺带解决「看不到热区在哪」：指针一进这条带子就浮出一层极淡的强调色，
+   于是不用任何常驻装饰，边界也看得见。 */
+.tap-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--tap-w, 76px);
+  z-index: 10;
+  cursor: pointer;
+}
+
+/* 贴着**纸张**的外缘，不是窗口的外缘：版面宽度选「适中/窄」时纸张会居中收窄，
+   热区跟着纸走才不会跑到纸外面去（--page-x 由 ReaderView 注入，满宽档为 0）。 */
+.tap-zone[data-side='left'] {
+  left: var(--page-x, 0px);
+}
+
+.tap-zone[data-side='right'] {
+  right: var(--page-x, 0px);
+}
+
+.tap-zone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent);
+}
+
+.tap-zone[data-side='right']::after {
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--accent) 9%, transparent),
+    transparent
+  );
+}
+
+.tap-zone:hover::after {
+  opacity: 1;
+}
+
+/* ---------- 首次进入的翻页指引 ----------
+   把「能点哪儿」直接画出来 —— 两条带子就是热区本身的形状与位置，
+   所以这不是装饰，是说明书。10 秒后自己淡去，一翻页也提前退场。
+   pointer-events:none —— 它盖在热区上，绝不能把点击吃掉。 */
+.reader-tour {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  transition: opacity 1.1s ease;
+}
+
+.reader-tour[data-off='true'] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 1.1s ease,
+    visibility 0s linear 1.1s;
+}
+
+.tour-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--tap-w, 76px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--accent);
+}
+
+/* 指引带与热区同宽同位置，所以也要跟着纸张走 */
+.tour-zone[data-side='left'] {
+  left: var(--page-x, 0px);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 11%, transparent),
+    transparent
+  );
+}
+
+.tour-zone[data-side='right'] {
+  right: var(--page-x, 0px);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--accent) 11%, transparent),
+    transparent
+  );
+}
+
+.tour-arrow {
+  display: flex;
+  animation: tour-nudge 1.9s ease-in-out infinite;
+}
+
+.tour-zone[data-side='left'] .tour-arrow {
+  --nudge: -3px;
+}
+
+.tour-zone[data-side='right'] .tour-arrow {
+  --nudge: 3px;
+  animation-delay: 0.35s;
+}
+
+@keyframes tour-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateX(var(--nudge, 3px));
+    opacity: 1;
+  }
+}
+
+.tour-label {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+}
+
+/* 说明文字压在纸的最下沿 —— 那里正是 marginY 留出来的空白，不会盖住正文 */
+.tour-note {
+  position: absolute;
+  left: 50%;
+  bottom: 11px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+  background: color-mix(in srgb, var(--reader-bg) 74%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-arrow {
+    animation: none;
+  }
+}
+
+.loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--reader-bg) 92%, transparent);
+}
+
+/* ---------- TXT / 列式分页 ---------- */
+
+.txt-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 34px 0;
+}
+
+.txt-columns {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.txt-columns-inner {
+  flex: none;
+  max-width: 100%;
+  height: 100%;
+  column-fill: auto;
+  will-change: transform;
+  transition: transform 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.txt-body {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  line-break: strict;
+  hanging-punctuation: allow-end;
+}
+
+.txt-body p {
+  margin: 0 0 0.65em;
+}
+
+/* ---------- 右侧抽屉 ---------- */
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 316px;
+  z-index: 30;
+  background: var(--group-bg);
+  border-left: 1px solid var(--border);
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  animation: drawer-in 0.2s ease;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(18px);
+    opacity: 0.35;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+  color: var(--fg);
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 14px 28px;
+  color: var(--fg);
+}
+
+.drawer-note {
+  font-size: 12.5px;
+  color: var(--fg-faint);
+  line-height: 1.7;
+  margin: 8px 2px;
+}
+
+.mark-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.mark-row .toc-item {
+  flex: 1;
+}
+
+.toc-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toc-item:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.toc-item[data-level='1'] {
+  padding-left: 22px;
+  font-size: 12px;
+}
+
+/* ---------- 设置 / 排版控件 ---------- */
+
+.settings {
+  max-width: 660px;
+}
+
+.group {
+  background: var(--group-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 16px 6px;
+  margin-bottom: 20px;
+}
+
+.group-head {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 14px 0 0;
+}
+
+.group-desc {
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.65;
+  margin: 6px 0 10px;
+}
+
+.group-foot {
+  display: flex;
+  gap: 8px;
+  padding: 12px 0 12px;
+  border-top: 1px solid var(--border);
+}
+
+.dir-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-top: 1px solid var(--border);
+}
+
+.dir-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.group > .field:first-child {
+  border-top: none;
+}
+
+.field label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  margin-bottom: 9px;
+}
+
+.field label b {
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.seg::-webkit-scrollbar {
+  display: none;
+}
+
+.seg button {
+  flex: 1 0 auto;
+  min-width: 52px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.seg button[data-on='true'] {
+  background: var(--thumb);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+
+/* 主题色板（Apple Books 的 Aa 面板同款） */
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.swatch {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.swatch:hover {
+  transform: scale(1.07);
+}
+
+.swatch[data-on='true'] {
+  box-shadow: 0 0 0 2px var(--group-bg), 0 0 0 4px var(--accent);
+}
+
+.swatch[data-swatch='auto'] {
+  background: linear-gradient(135deg, #ffffff 0 50%, #1c1c1e 50% 100%);
+}
+
+.swatch[data-swatch='light'] {
+  background: #ffffff;
+}
+
+.swatch[data-swatch='dark'] {
+  background: #1c1c1e;
+}
+
+.swatch[data-swatch='sepia'] {
+  background: #f4ecd8;
+}
+
+.swatch[data-swatch='green'] {
+  background: #dfead9;
+}
+
+input[type='range'] {
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+select {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.2 5 5l4-3.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 9px 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  font-size: 13px;
+}
+
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---------- 空态 / 轻提示 ---------- */
+
+.empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--fg-faint);
+  text-align: center;
+  padding: 40px;
+}
+
+.empty h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+
+.empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  max-width: 420px;
+  color: var(--fg-muted);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 100;
+  padding: 9px 16px;
+  border-radius: 8px;
+  background: var(--toast-bg);
+  color: var(--toast-fg);
+  font-size: 12.5px;
+  max-width: 70vw;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.26);
+  animation: toast-in 0.18s ease;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, 8px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+/* ---------- PDF ---------- */
+
+.pdf-stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.pdf-stage[data-flow='scroll'] {
+  display: block;
+}
+
+.pdf-spread {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  max-height: 100%;
+}
+
+.pdf-page {
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+.pdf-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 22px rgba(0, 0, 0, 0.12);
+}

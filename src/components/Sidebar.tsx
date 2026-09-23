@@ -1,0 +1,106 @@
+import type { FC } from 'react'
+
+export type Tab = 'library' | 'recent' | 'settings'
+
+interface Props {
+  tab: Tab
+  onTab: (tab: Tab) => void
+  libraryCount: number
+  recentCount: number
+  pendingCount: number
+  busy: string | null
+  onAddDir: () => void
+}
+
+const GLYPH = {
+  strokeWidth: 1.35,
+} as const
+
+const IconShelf = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <rect x="2.6" y="2.9" width="10.8" height="10.2" rx="1.7" />
+    <path d="M6.1 2.9v10.2" />
+  </svg>
+)
+
+const IconReading = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <path d="M8 4.5v8.2" />
+    <path d="M2.5 3.6h2.9A2.6 2.6 0 0 1 8 5.2a2.6 2.6 0 0 1 2.6-1.6h2.9v7.9h-2.9A2.6 2.6 0 0 0 8 13.1a2.6 2.6 0 0 0-2.6-1.6H2.5z" />
+  </svg>
+)
+
+const IconSliders = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <path d="M2.4 5.2h11.2M2.4 10.8h11.2" />
+    <circle cx="6" cy="5.2" r="1.7" />
+    <circle cx="10" cy="10.8" r="1.7" />
+  </svg>
+)
+
+const READ_ITEMS: { key: Tab; label: string; icon: FC }[] = [
+  { key: 'library', label: '书库', icon: IconShelf },
+  { key: 'recent', label: '最近在读', icon: IconReading },
+]
+
+export default function Sidebar({
+  tab,
+  onTab,
+  libraryCount,
+  recentCount,
+  pendingCount,
+  busy,
+  onAddDir,
+}: Props) {
+  const countOf = (key: Tab) =>
+    key === 'library' ? libraryCount : key === 'recent' ? recentCount : 0
+
+  const renderItem = ({ key, label, icon: Icon }: (typeof READ_ITEMS)[number]) => (
+    <button
+      key={key}
+      className="nav-item"
+      data-active={tab === key}
+      onClick={() => onTab(key)}
+    >
+      <span className="nav-glyph">
+        <Icon />
+      </span>
+      <span className="nav-label">{label}</span>
+      <span className="nav-count">{countOf(key) || ''}</span>
+    </button>
+  )
+
+  return (
+    <aside className="rail">
+      <div className="rail-section">书库</div>
+      {READ_ITEMS.map(renderItem)}
+      {pendingCount > 0 && (
+        <div className="nav-note" title="这些格式将在 Phase 2 接入">
+          {`${pendingCount} 本为待支持格式`}
+        </div>
+      )}
+
+      <div className="rail-section">其他</div>
+      <button
+        className="nav-item"
+        data-active={tab === 'settings'}
+        onClick={() => onTab('settings')}
+      >
+        <span className="nav-glyph">
+          <IconSliders />
+        </span>
+        <span className="nav-label">设置</span>
+      </button>
+
+      <div className="rail-spacer" />
+
+      <div className="rail-footer">
+        <button className="nav-item nav-action" onClick={onAddDir} disabled={!!busy}>
+          <span className="nav-glyph">{busy ? '' : '＋'}</span>
+          <span className="nav-label">{busy ?? '添加目录'}</span>
+        </button>
+        <div className="rail-dir">引用式书库 · 不改动原文件</div>
+      </div>
+    </aside>
+  )
+}

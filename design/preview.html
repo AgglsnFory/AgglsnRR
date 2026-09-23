@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>书架 · 外观样张（Apple Books 风）</title>
+    <!-- 直接引用 App 的真实样式表，样张与真机外观一致：
+         改 styles.css 这里跟着变，不会出现「样张好看、真机不对」的漂移。 -->
+    <link rel="stylesheet" href="../src/styles.css" />
+    <style>
+      /* ===== 仅样张用的外层画布与假封面，不参与 App 构建 ===== */
+      body {
+        background: #d5d5db;
+        padding: 34px 0 60px;
+        overflow: auto;
+      }
+      .wrap {
+        width: 1120px;
+        margin: 0 auto;
+      }
+      .cap {
+        font-size: 12px;
+        font-weight: 600;
+        color: #4a4a52;
+        letter-spacing: 0.06em;
+        margin: 0 0 10px 2px;
+      }
+      .cap .hint {
+        font-weight: 400;
+        letter-spacing: 0;
+        color: #6b6b73;
+      }
+      .win {
+        /* 模拟 .shell：模仿真窗口，同时给绝对定位的阅读态标题栏做定位祖先 */
+        position: relative;
+        height: 720px;
+        border-radius: 10px;
+        overflow: hidden;
+        background: var(--bg);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 22px 60px rgba(0, 0, 0, 0.26);
+        margin-bottom: 42px;
+        /* 必须给高度链：否则 .reader-stage 会塌成 0 高，
+           overflow:hidden 会把正文与抽屉内容整片裁掉 */
+        display: flex;
+        flex-direction: column;
+      }
+      .win > * {
+        flex: 1;
+        min-height: 0;
+      }
+      .win.short {
+        height: 430px;
+      }
+      .win.narrow {
+        width: 760px;
+      }
+
+      .fake-cover {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        padding: 16px 13px;
+        color: #fff;
+        text-align: left;
+      }
+      .fake-cover .fc-title {
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.3;
+        letter-spacing: 0.02em;
+      }
+      .fake-cover .fc-rule {
+        height: 1px;
+        background: rgba(255, 255, 255, 0.4);
+        margin: 9px 0 8px;
+      }
+      .fake-cover .fc-author {
+        font-size: 10.5px;
+        opacity: 0.72;
+        margin-top: auto;
+      }
+
+      /* ===== 双页对开的静态模拟 =====
+         真机上这块由 foliate 的 CSS 多栏驱动（--_max-column-count 等）。
+         样张用等价的原生多栏还原同一观感，数值按 bookFrame.ts 在 1120px 窗口下算出：
+           纸张 1120 = 整扇窗（DESK_INSET = 0，全屏无书桌边）
+           容器 1016 = 1120 − 中缝72 − 2×额外留白16     ← 居中，两侧各让 52
+           外白边 88 = 52 + 36（foliate 给 html 的 gap/2）
+           正文列宽 436 = (1016 − 72) / 2
+           热区 84 = 88 − 4，铺在外白边里，所以压不到字
+         ⚠️ 改 bookFrame.ts 的常量后，这里的数要一起改，否则样张会骗人。 */
+      .pg-spread {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        /* 等价于 foliate 的 #container：宽 = maxInline × 列数，居中。
+           真机上 #container 是 overflow:hidden 的，溢出的第 3 栏会被它裁掉；
+           样张的 .pg-spread 也一样自己裁，否则右缘会露出一缕第 3 栏的字。 */
+        width: 1016px;
+        margin: 0 auto;
+        overflow: hidden;
+        box-sizing: border-box;
+        /* 上下：底 = marginY(40)；顶 = marginY + 顶部光学补偿(9)
+           —— 补的是「栏底分页余量 ≈ 半行，栏顶只有半 leading」那条差，
+           真机上等价于 .reader-host 的 top 偏移，见 bookFrame.opticalTopPad()。
+           左右 = foliate 给 html 的 padding: gap/2 = 36 */
+        padding: 49px 36px 40px;
+        column-count: 2;
+        column-gap: 72px;
+        column-fill: auto;
+        height: 100%;
+        color: var(--reader-fg);
+        font-family: 'Songti SC', SimSun, Georgia, serif;
+        font-size: 17px;
+        line-height: 1.85;
+        /* 中文排版三件套：避头尾 + 标点悬挂 */
+        line-break: strict;
+        hanging-punctuation: allow-end;
+      }
+      /* 阅读区的注入件（真机上由 ReaderView 用行内样式注入）：
+         热区宽度取自几何 outerPad，翻页时长与 FLIP_MS 一致 */
+      .win .reader-stage {
+        --tap-w: 84px;
+        --flip-ms: 230ms;
+      }
+      /* 翻页定格帧：把纸停在扬起 / 落下的相位上，静态样张也能审动画造型 */
+      .flip[data-frozen] {
+        transition: none;
+      }
+      .pg-spread h2 {
+        font-family: inherit;
+        font-size: 19px;
+        font-weight: 600;
+        margin: 0 0 20px;
+        letter-spacing: 0.04em;
+      }
+      .pg-spread p {
+        margin: 0 0 0.55em;
+        text-indent: 2em;
+        text-align: justify;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <p class="cap">① 书库（日间）— 自绘标题栏（与侧栏同色、跟随主题）+ 居中书名 + 圆角投影封面</p>
+      <div class="win">
+        <div class="shell">
+          <!-- 真实结构：TitleBar surface="chrome" -->
+          <header class="titlebar" data-surface="chrome">
+            <div class="titlebar-left">
+              <span class="rail-mark" aria-hidden></span>
+              <span class="brand-name">书架</span>
+            </div>
+            <div class="titlebar-title">书库</div>
+            <div class="titlebar-right">
+              <div class="titlebar-actions"></div>
+              <div class="win-controls">
+                <button class="win-btn" aria-label="最小化">
+                  <svg viewBox="0 0 12 12" width="12" height="12"><path d="M1.5 6h9" stroke="currentColor" stroke-width="1.1" /></svg>
+                </button>
+                <button class="win-btn" aria-label="最大化">
+                  <svg viewBox="0 0 12 12" width="12" height="12" fill="none"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6" stroke="currentColor" stroke-width="1.1" /></svg>
+                </button>
+                <button class="win-btn" data-role="close" aria-label="关闭">
+                  <svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /></svg>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div class="app">
+            <aside class="rail">
+              <div class="rail-section">书库</div>
+              <button class="nav-item" data-active="true">
+                <span class="nav-glyph">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <rect x="2.6" y="2.9" width="10.8" height="10.2" rx="1.7" />
+                    <path d="M6.1 2.9v10.2" />
+                  </svg>
+                </span>
+                <span class="nav-label">书库</span><span class="nav-count">12</span>
+              </button>
+              <button class="nav-item">
+                <span class="nav-glyph">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <path d="M8 4.5v8.2" />
+                    <path d="M2.5 3.6h2.9A2.6 2.6 0 0 1 8 5.2a2.6 2.6 0 0 1 2.6-1.6h2.9v7.9h-2.9A2.6 2.6 0 0 0 8 13.1a2.6 2.6 0 0 0-2.6-1.6H2.5z" />
+                  </svg>
+                </span>
+                <span class="nav-label">最近在读</span><span class="nav-count">4</span>
+              </button>
+              <div class="nav-note">3 本为待支持格式</div>
+
+              <div class="rail-section">其他</div>
+              <button class="nav-item">
+                <span class="nav-glyph">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <path d="M2.4 5.2h11.2M2.4 10.8h11.2" />
+                    <circle cx="6" cy="5.2" r="1.7" /><circle cx="10" cy="10.8" r="1.7" />
+                  </svg>
+                </span>
+                <span class="nav-label">设置</span>
+              </button>
+
+              <div class="rail-spacer"></div>
+              <div class="rail-footer">
+                <button class="nav-item nav-action">
+                  <span class="nav-glyph">＋</span><span class="nav-label">添加目录</span>
+                </button>
+                <div class="rail-dir">引用式书库 · 不改动原文件</div>
+              </div>
+            </aside>
+
+            <main class="main">
+              <!-- 真实结构：大标题已移入标题栏，这里只留计数 + 搜索 -->
+              <div class="topbar">
+                <span class="count">共 12 本</span>
+                <input class="search" placeholder="搜书名或作者" />
+              </div>
+              <div class="scroll">
+                <div class="grid">
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #8e1f1f 0%, #4a0d0d 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">活着</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">余华</div>
+                      </div>
+                      <span class="card-badge">epub</span>
+                      <div class="card-progress"><i style="width: 62%"></i></div>
+                    </div>
+                    <div class="card-title">活着</div>
+                    <div class="card-sub">余华</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #1f5a4a 0%, #0d2a22 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">百年孤独</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">加西亚·马尔克斯</div>
+                      </div>
+                      <span class="card-badge">epub</span>
+                    </div>
+                    <div class="card-title">百年孤独</div>
+                    <div class="card-sub">加西亚·马尔克斯</div>
+                  </div>
+
+                  <div class="card" data-dim="true">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #1b2440 0%, #070b18 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">三体</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">刘慈欣</div>
+                      </div>
+                      <span class="card-badge" data-pending="true">待支持</span>
+                    </div>
+                    <div class="card-title">三体（全集）</div>
+                    <div class="card-sub">刘慈欣</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #24506e 0%, #10202e 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">人类简史</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">尤瓦尔·赫拉利</div>
+                      </div>
+                      <span class="card-badge">epub</span>
+                    </div>
+                    <div class="card-title">人类简史：从动物到上帝</div>
+                    <div class="card-sub">尤瓦尔·赫拉利</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #7a3b22 0%, #351508 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">红楼梦</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">曹雪芹</div>
+                      </div>
+                      <span class="card-badge">txt</span>
+                    </div>
+                    <div class="card-title">红楼梦（程乙本）</div>
+                    <div class="card-sub">曹雪芹</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #4a3f2e 0%, #1d1810 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">围城</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">钱锺书</div>
+                      </div>
+                      <span class="card-badge">pdf</span>
+                    </div>
+                    <div class="card-title">围城</div>
+                    <div class="card-sub">钱锺书</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover" style="background: linear-gradient(158deg, #4b3a6b 0%, #1e1630 100%)">
+                      <div class="fake-cover">
+                        <div class="fc-title">月亮与六便士</div>
+                        <div class="fc-rule"></div>
+                        <div class="fc-author">毛姆</div>
+                      </div>
+                      <span class="card-badge">epub</span>
+                    </div>
+                    <div class="card-title">月亮与六便士</div>
+                    <div class="card-sub">毛姆</div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-cover">
+                      <div class="card-ph">
+                        <div style="font-size: 20px; opacity: 0.45">▤</div>
+                        扫描本·无内嵌封面
+                      </div>
+                      <span class="card-badge">pdf</span>
+                    </div>
+                    <div class="card-title">明清笔记杂抄（影印）</div>
+                    <div class="card-sub">未知作者</div>
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+
+      <p class="cap">
+        ② 阅读页 · 双页对开 <span class="hint">— 标题栏浮在阅读面上（与桌面同色、跟随主题）；纸张铺满窗口、中缝 72px 一条发丝线；正文两栏、避头尾 + 标点悬挂</span>
+      </p>
+      <div class="win">
+        <div class="reader" data-chrome="on">
+          <!-- 真实结构：TitleBar surface="desk" -->
+          <header class="titlebar" data-surface="desk">
+            <div class="titlebar-left">
+              <button class="tb-btn">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9.9 3.5 5.4 8l4.5 4.5" />
+                </svg>
+                书库
+              </button>
+            </div>
+            <div class="titlebar-title">活着 · 余华</div>
+            <div class="titlebar-right">
+              <div class="titlebar-actions">
+                <button class="tb-btn">目录</button>
+                <button class="tb-btn">书签</button>
+                <button class="tb-btn">标记</button>
+                <button class="tb-btn" data-on="true">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 3.4v9.2" />
+                    <rect x="1.8" y="3.4" width="5.4" height="9.2" rx="1" />
+                    <rect x="8.8" y="3.4" width="5.4" height="9.2" rx="1" />
+                  </svg>
+                  双页
+                </button>
+                <button class="tb-btn">排版</button>
+              </div>
+              <div class="win-controls">
+                <button class="win-btn" aria-label="最小化">
+                  <svg viewBox="0 0 12 12" width="12" height="12"><path d="M1.5 6h9" stroke="currentColor" stroke-width="1.1" /></svg>
+                </button>
+                <button class="win-btn" aria-label="最大化">
+                  <svg viewBox="0 0 12 12" width="12" height="12" fill="none"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6" stroke="currentColor" stroke-width="1.1" /></svg>
+                </button>
+                <button class="win-btn" data-role="close" aria-label="关闭">
+                  <svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /></svg>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <!-- 真机上这个宽度由 bookFrame.ts 的 computeFrame() 算出：全屏 = 整扇窗宽 -->
+              <div class="book-frame" style="width: 1120px">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。旧钟的秒针卡了一下，又继续往前走，好像刚才那一瞬的犹豫从未发生过。有些东西一旦被看见，就再也没法当作没有看见过。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。她把信折回原来的形状，沿着早已存在的折痕，一次也没有折错。</p>
+                    <p>雨落在铁皮雨棚上，声音密而匀，久到会以为时间本身也睡着了。她想起很多年前的那个夏天，蝉声把人声都盖住了，所有人都在大声说话，却谁也没听见谁。</p>
+                    <p>走廊上挂着的照片一年比一年黄，照片里的人却一年比一年年轻。城市在夜里会换一副面目，白日里那些体面的轮廓都软下来，变成一片模糊的光。远处的江面上有船经过，汽笛声绕过楼群才传到这里，已经变得又低又长。</p>
+                    <p>她想，如果此刻有人从窗外望进来，大概只会看见一盏灯、一个人的背影，和桌上摊开的一半信纸。真正难的不是把话说完，而是在说之前先承认自己一直想说什么。</p>
+                    <p>灯又一盏一盏地暗下去，走廊尽头只剩下那扇窗还亮着。她站起身，把信按原来的折痕折好，放进抽屉最上层——那个位置，她一伸手就能碰到。</p>
+                    <p>后来她再想起那个晚上，记得的都不是话，而是声音：窗外偶尔过一辆车，轮胎碾过积水的路面，唰的一声由远及近，又由近及远。她把那一声在脑子里放了好几遍，像在确认一段录音到底存好了没有。</p>
+                    <p>第二天雨停了，天光从百叶窗的缝里一条一条斜进来，落在地板上，像被谁裁开又重新摆整齐的东西。她把窗推开，风带着潮气涌进来，把桌上的信纸吹起一角，又轻轻落回去。</p>
+                    <p>楼下的早餐摊已经支起来了，蒸汽在冷空气里散得很慢。老板娘看见她，隔着马路喊了一句什么，被早班公交的引擎声盖过去，只留下一个上扬的尾音。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <!-- 首次翻页指引：两条带子就是热区本身的形状与位置，10 秒后自己淡去 -->
+            <div class="reader-tour" data-off="false">
+              <div class="tour-zone" data-side="left">
+                <span class="tour-arrow">
+                  <svg viewBox="0 0 16 16" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 3.5 5.4 8l4.5 4.5" /></svg>
+                </span>
+                <span class="tour-label">上一页</span>
+              </div>
+              <div class="tour-zone" data-side="right">
+                <span class="tour-arrow">
+                  <svg viewBox="0 0 16 16" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M6.1 3.5 10.6 8l-4.5 4.5" /></svg>
+                </span>
+                <span class="tour-label">下一页</span>
+              </div>
+              <p class="tour-note">点击两侧空白处翻页 · ← → 或空格也行 · 鼠标移到顶部显示菜单</p>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap">
+        ③ 鼠标移到顶端 <span class="hint">— 标题栏与功能按钮只在指针进入窗口顶部 64px 时滑出；指针一离开就收起。翻页热区悬停时会浮出一层极淡的强调色，标出可点范围</span>
+      </p>
+      <div class="win">
+        <div class="reader" data-chrome="on" data-tour="off">
+          <header class="titlebar" data-surface="desk" data-hidden="false">
+            <div class="titlebar-left">
+              <button class="tb-btn">书库</button>
+            </div>
+            <div class="titlebar-title">活着 · 余华</div>
+            <div class="titlebar-right">
+              <div class="titlebar-actions"></div>
+              <div class="win-controls">
+                <button class="win-btn"></button>
+              </div>
+            </div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <div class="book-frame" style="width: 1120px">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。旧钟的秒针卡了一下，又继续往前走，好像刚才那一瞬的犹豫从未发生过。有些东西一旦被看见，就再也没法当作没有看见过。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。她把信折回原来的形状，沿着早已存在的折痕，一次也没有折错。</p>
+                    <p>雨落在铁皮雨棚上，声音密而匀，久到会以为时间本身也睡着了。她想起很多年前的那个夏天，蝉声把人声都盖住了，所有人都在大声说话，却谁也没听见谁。</p>
+                    <p>走廊上挂着的照片一年比一年黄，照片里的人却一年比一年年轻。城市在夜里会换一副面目，白日里那些体面的轮廓都软下来，变成一片模糊的光。远处的江面上有船经过，汽笛声绕过楼群才传到这里，已经变得又低又长。</p>
+                    <p>她想，如果此刻有人从窗外望进来，大概只会看见一盏灯、一个人的背影，和桌上摊开的一半信纸。真正难的不是把话说完，而是在说之前先承认自己一直想说什么。</p>
+                    <p>灯又一盏一盏地暗下去，走廊尽头只剩下那扇窗还亮着。她站起身，把信按原来的折痕折好，放进抽屉最上层——那个位置，她一伸手就能碰到。</p>
+                    <p>后来她再想起那个晚上，记得的都不是话，而是声音：窗外偶尔过一辆车，轮胎碾过积水的路面，唰的一声由远及近，又由近及远。她把那一声在脑子里放了好几遍，像在确认一段录音到底存好了没有。</p>
+                    <p>第二天雨停了，天光从百叶窗的缝里一条一条斜进来，落在地板上，像被谁裁开又重新摆整齐的东西。她把窗推开，风带着潮气涌进来，把桌上的信纸吹起一角，又轻轻落回去。</p>
+                    <p>楼下的早餐摊已经支起来了，蒸汽在冷空气里散得很慢。老板娘看见她，隔着马路喊了一句什么，被早班公交的引擎声盖过去，只留下一个上扬的尾音。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap">④ 排版抽屉 <span class="hint">— 毛玻璃面板，字号/行距/字距 + 额外页内留白 + 版面宽度（满宽/适中/窄）+ 双页对开开关</span></p>
+      <div class="win">
+        <div class="reader" data-chrome="off">
+          <header class="titlebar" data-surface="desk" data-hidden="true">
+            <div class="titlebar-title">活着 · 余华</div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <div class="book-frame" style="width: 1120px">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。旧钟的秒针卡了一下，又继续往前走，好像刚才那一瞬的犹豫从未发生过。有些东西一旦被看见，就再也没法当作没有看见过。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。她把信折回原来的形状，沿着早已存在的折痕，一次也没有折错。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="drawer">
+              <div class="drawer-head">
+                <span>排版</span>
+                <button class="tb-btn">收起</button>
+              </div>
+              <div class="drawer-body">
+                <div class="group">
+                  <div class="field">
+                    <label>主题<b>日间</b></label>
+                    <div class="swatches">
+                      <button class="swatch" data-swatch="auto" title="跟随系统"></button>
+                      <button class="swatch" data-swatch="light" title="日间"></button>
+                      <button class="swatch" data-swatch="sepia" title="米黄"></button>
+                      <button class="swatch" data-swatch="gray" title="灰调"></button>
+                      <button class="swatch" data-swatch="dark" title="夜间"></button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>阅读方式<b>分页 · 双页对开</b></label>
+                    <div class="seg">
+                      <button class="seg-item" data-active="true">分页</button>
+                      <button class="seg-item">滚动</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>版面宽度<b>满宽</b></label>
+                    <div class="seg">
+                      <button class="seg-item" data-active="true">满宽</button>
+                      <button class="seg-item">适中</button>
+                      <button class="seg-item">窄</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap">⑤ 设置页 — 分组卡片 + macOS 分段控件（白药丸选中态）+ 发丝分隔线</p>
+      <div class="win narrow short">
+        <div class="shell">
+          <header class="titlebar" data-surface="chrome">
+            <div class="titlebar-left">
+              <span class="rail-mark" aria-hidden></span>
+              <span class="brand-name">书架</span>
+            </div>
+            <div class="titlebar-title">设置</div>
+            <div class="titlebar-right">
+              <div class="titlebar-actions"></div>
+              <div class="win-controls">
+                <button class="win-btn"></button>
+                <button class="win-btn"></button>
+                <button class="win-btn" data-role="close"></button>
+              </div>
+            </div>
+          </header>
+
+          <div class="app">
+            <aside class="rail">
+              <div class="rail-section">书库</div>
+              <button class="nav-item">
+                <span class="nav-glyph">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <rect x="2.6" y="2.9" width="10.8" height="10.2" rx="1.7" /><path d="M6.1 2.9v10.2" />
+                  </svg>
+                </span>
+                <span class="nav-label">书库</span><span class="nav-count">12</span>
+              </button>
+              <div class="rail-section">其他</div>
+              <button class="nav-item" data-active="true">
+                <span class="nav-glyph">
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <path d="M2.4 5.2h11.2M2.4 10.8h11.2" />
+                    <circle cx="6" cy="5.2" r="1.7" /><circle cx="10" cy="10.8" r="1.7" />
+                  </svg>
+                </span>
+                <span class="nav-label">设置</span>
+              </button>
+              <div class="rail-spacer"></div>
+              <div class="rail-footer">
+                <div class="rail-dir">引用式书库 · 不改动原文件</div>
+              </div>
+            </aside>
+
+            <main class="main">
+              <div class="scroll" style="padding: 18px 26px 40px">
+                <div class="group">
+                  <div class="field">
+                    <label>主题<b>跟随系统</b></label>
+                    <div class="seg">
+                      <button class="seg-item" data-active="true">跟随系统</button>
+                      <button class="seg-item">日间</button>
+                      <button class="seg-item">夜间</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="group">
+                  <div class="field">
+                    <label>书架目录<b>3 个</b></label>
+                    <p class="rail-dir" style="padding: 4px 0 0">D:\电子书\kindle\ · E:\Books\epub\ · D:\小说\</p>
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+
+      <p class="cap">⑥ 夜间模式 <span class="hint">— 同一套令牌，只有 <code>data-theme="dark"</code> 换了一组值</span></p>
+      <div class="win short" data-theme="dark">
+        <div class="reader" data-chrome="on">
+          <header class="titlebar" data-surface="desk">
+            <div class="titlebar-left"><button class="tb-btn">书库</button></div>
+            <div class="titlebar-title">活着 · 余华</div>
+            <div class="titlebar-right">
+              <div class="titlebar-actions">
+                <button class="tb-btn">目录</button>
+                <button class="tb-btn" data-on="true">双页</button>
+              </div>
+              <div class="win-controls"><button class="win-btn" data-role="close"></button></div>
+            </div>
+          </header>
+
+          <div class="reader-stage">
+            <div class="book-area">
+              <div class="book-frame" style="width: 1120px">
+                <span class="book-spine"></span>
+                <div class="reader-host">
+                  <div class="pg-spread">
+                    <h2>第一章　灯一盏一盏地暗下去</h2>
+                    <p>他推开门的时候，走廊尽头的灯正一盏一盏地暗下去，像是有人沿着长长的通道往前走，顺手把光都收走了。旧钟的秒针卡了一下，又继续往前走，好像刚才那一瞬的犹豫从未发生过。</p>
+                    <p>她一直觉得，一个人真正的秘密从来不藏在嘴里，而是藏在他收拾东西的顺序里。她把信折回原来的形状，沿着早已存在的折痕，一次也没有折错。</p>
+                    <p>雨落在铁皮雨棚上，声音密而匀，久到会以为时间本身也睡着了。她想起很多年前的那个夏天，蝉声把人声都盖住了，所有人都在大声说话，却谁也没听见谁。</p>
+                    <p>走廊上挂着的照片一年比一年黄，照片里的人却一年比一年年轻。城市在夜里会换一副面目，白日里那些体面的轮廓都软下来，变成一片模糊的光。远处的江面上有船经过，汽笛声绕过楼群才传到这里，已经变得又低又长。</p>
+                    <p>她想，如果此刻有人从窗外望进来，大概只会看见一盏灯、一个人的背影，和桌上摊开的一半信纸。真正难的不是把话说完，而是在说之前先承认自己一直想说什么。</p>
+                    <p>灯又一盏一盏地暗下去，走廊尽头只剩下那扇窗还亮着。她站起身，把信按原来的折痕折好，放进抽屉最上层——那个位置，她一伸手就能碰到。</p>
+                    <p>后来她再想起那个晚上，记得的都不是话，而是声音：窗外偶尔过一辆车，轮胎碾过积水的路面，唰的一声由远及近，又由近及远。她把那一声在脑子里放了好几遍，像在确认一段录音到底存好了没有。</p>
+                    <p>第二天雨停了，天光从百叶窗的缝里一条一条斜进来，落在地板上，像被谁裁开又重新摆整齐的东西。她把窗推开，风带着潮气涌进来，把桌上的信纸吹起一角，又轻轻落回去。</p>
+                    <p>楼下的早餐摊已经支起来了，蒸汽在冷空气里散得很慢。老板娘看见她，隔着马路喊了一句什么，被早班公交的引擎声盖过去，只留下一个上扬的尾音。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="reader-foot"><i style="width: 34%"></i></div>
+          <div class="reader-hint">34%</div>
+        </div>
+      </div>
+
+      <p class="cap" style="font-weight: 400; letter-spacing: 0; color: #6b6b73">
+        样张直接引用 <code>src/styles.css</code> 与真实组件的类名 —— 改样式表这里跟着变，不会漂移。
+        真机上的双页分栏由 foliate-js 的 CSS 多栏驱动，验证见 <code>design/probe/</code>。
+      </p>
+    </div>
+  </body>
+</html>
