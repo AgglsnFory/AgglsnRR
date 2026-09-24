@@ -710,11 +710,24 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
           </div>
         )}
 
-        {/* 翻页热区：铺在纸张两侧的空白带里，宽度就是那条空白，所以不压字 */}
+        {/* 翻页热区：铺在纸张两侧的空白带里，宽度就是那条空白，所以不压字。
+            ⚠️ 刻意**不给 title** —— 那是浏览器原生 tooltip，鼠标停一会儿就弹出来，
+            压在纸上很脏；热区的反馈交给悬停光柱就够了。
+            可访问名称改用 aria-label 保住（tooltip 本来也不该当无障碍名用）。 */}
         {showTapZones && (
           <>
-            <div className="tap-zone" data-side="left" title="上一页" onClick={() => turn('prev')} />
-            <div className="tap-zone" data-side="right" title="下一页" onClick={() => turn('next')} />
+            <div
+              className="tap-zone"
+              data-side="left"
+              aria-label="上一页"
+              onClick={() => turn('prev')}
+            />
+            <div
+              className="tap-zone"
+              data-side="right"
+              aria-label="下一页"
+              onClick={() => turn('next')}
+            />
           </>
         )}
 

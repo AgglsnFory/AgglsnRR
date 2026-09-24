@@ -180,10 +180,16 @@ body {
      veil 是**实色**（不是半透明）：纸是深灰，写死 9% 只压出 1.15:1 ——
      数值上变了、眼睛看不出来，正是之前被指「没改到位」的那个坑。
      #4f4f4f = veilColor(#3b3b3b, #b8b8b8)，对纸 1.368:1 ——
-     与换色前的 #405162（1.372:1）浓度**一致**，变的只有色相：冷蓝调 → 中性灰。 */
+     与换色前的 #405162（1.372:1）浓度**一致**，变的只有色相：冷蓝调 → 中性灰。
+     -soft 是极淡档（veilColor(..., VEIL_SOFT_TARGET)），#454545 对纸 1.168:1。
+     ⚠️ 目前**没有使用者** —— 它原本给「翻页热区那条极淡的整条打底」，那层已被
+     去掉（主人不要整条发光，见下面 tap-zone 的注释）。值特意留着：形状还在来回调，
+     要加回那一层时不必再算一遍。
+     ——只有 graphite 显式给了这两个变量，其余内置主题走 CSS 里的 color-mix 兜底。 */
   --reader-accent: #b8b8b8;
   --reader-accent-soft: rgba(184, 184, 184, 0.2);
   --reader-accent-veil: #4f4f4f;
+  --reader-accent-veil-soft: #454545;
 }
 
 [data-theme='sepia'] {
@@ -1184,8 +1190,9 @@ select {
    之间那条空白带）。热区**只铺在这条空白上**，所以永远压不到字 ——
    中间整块正文完整留给划词与选择。
 
-   顺带解决「看不到热区在哪」：指针一进这条带子就浮出一层极淡的强调色，
-   于是不用任何常驻装饰，边界也看得见。 */
+   顺带解决「看不到热区在哪」：指针一进这条带子就浮出一道竖光柱并开始呼吸
+   （见下面 .tap-zone::after），于是不用任何常驻装饰，边界也看得见。
+   热区上**刻意不挂 title** —— 那是浏览器原生 tooltip，会弹在纸上，见 ReaderView 里那段。 */
 .tap-zone {
   position: absolute;
   top: 0;
@@ -1205,33 +1212,112 @@ select {
   right: var(--page-x, 0px);
 }
 
+/* 悬停时才浮出的那层。content/position/inset 与背景由下面共用块统一给 */
 .tap-zone::after {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+/* 悬停也呼吸 —— 与首次指引共用同一套 keyframes、同一周期、同一相位。
+   两者形状已经一致（共用背景规则），时间上也得一致，
+   否则同一根光柱在两种场合会是两种脾气。
+
+   ⚠️ 下面三个值必须**配套**，改一个就打乱了，悬停进去会「跳」一下：
+     · opacity 给 0.35 —— 正是呼吸曲线 0%/100% 的亮度，动画接管时无缝接上；
+     · animation-delay 0.18s —— 让「浮现」这段先由 transition 走完。
+       delay 期间动画不产生效果（没有 fill-mode backwards），属性就是上面的 0.35，
+       所以 0.18s 之后是从曲线起点继续，而不是被拽回去；
+     · 若改成 opacity: 1（看着更顺）或去掉 delay，动画第一帧就会把亮度从 1
+       拽到 0.35 —— 那一下就是跳。
+   离开时动画被摘掉，opacity 从**当前相位**回到 0，仍然走 transition，所以淡出是连续的。 */
+.tap-zone:hover::after {
+  opacity: 0.35;
+  animation: veil-breath 2.5s ease-in-out 0.18s infinite;
+}
+
+/* ---------- 悬停提示 = 椭圆竖光柱 ----------
+   椭圆**竖光柱**（radial-gradient）—— 圆心落在纸的外缘、纵向正中的那一点上，
+   一条细而长的光顺着纸缘从顶贯到底。这是唯一的视觉反馈。
+
+   浓淡取自 --reader-accent-veil（**按纸反解出来的实色**，见 palette.ts 的
+   veilColor）：写死 alpha 会在深纸上叠成 1.13:1，等于没叠。
+
+   ⚠️ 光柱尺寸必须写**显式长度**，不能用极坐标关键字：
+     · 不写尺寸 → 默认 farthest-corner，在这个 76px 宽 × 整屏高的盒子里
+       半径 ≈ √(76² + 350²) ≈ 358px，色标被摊到 358px 上，
+       热区里只剩最边上几像素有色 —— 等于看不见；
+     · 写 closest-side → 圆心贴在纸缘，最近的那一侧距离是 **0**，
+       半径 = 0，整块直接消失。
+   现在的形状是一根**竖光柱**：纵向 50% 顶到盒子的上下尽头（盒子就是整个
+   阅读区，所以它是一条从顶贯到底的光）；横向 0.21 是原起点 1.05 的 20%
+   ——tap-w=76 时半径约 16px（直径约 32px），一半向纸内、一半压在纸外的空白带上。
+   这是调过几轮的收敛值：1.05 → 0.105 → 0.01155（过细，已在 1px 以内）→ 0.105 → 0.21。
+   横向仍窄于热区宽度，所以绝无可能压到字。
+   注意纵向**必须写百分比** —— 那里要的是「半个盒高」，是个随窗口变的值，
+   写死 px 会在窗口一变大时够不到上下的尽头。横向同理跟着 --tap-w 走，
+   「版面宽度」调窄（热区变窄）时光柱等比变细。
+
+   ▸ 这里**原来还有第二层**：一条极淡的整条 linear-gradient 作底
+     （--reader-accent-veil-soft）。它被去掉了 —— 主人不要整条发光。
+     要加回来，在下面 background 的 radial-gradient 后面补一个逗号再加：
+       linear-gradient(var(--veil-deg), var(--reader-accent-veil-soft, …), transparent)
+     并在两条规则里恢复 --veil-deg（左 90deg / 右 270deg）。
+     palette.ts 与各主题里的 -soft 值特意留着没删，就是为这一步。
+
+   下面的指引带与这里**完全同形**（它就是「不用悬停的悬停态」），所以共用这一套
+   —— 连承载它的盒子都一样：**光柱画在 ::after 伪元素上**，不是元素自己的背景。
+   这么摆是为了能单独给光柱加呼吸动画（见下面 veil-breath）：
+   若把背景画在 .tour-zone 元素上，一做 opacity 动画就连箭头和文字一起闪。 */
+.tap-zone::after,
+.tour-zone::after {
   content: '';
   position: absolute;
   inset: 0;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-  /* 指针悬停时浮出的那层提示也是画在纸上的 —— 同样跟着纸走。
-     自定义配色下用 --reader-accent-veil（按纸反解出来的**实色**）：
-     写死 alpha 会在深纸上叠成 1.13:1，等于没叠。
-     没有该变量（内置主题）时原样回落到老的 9% 写法，行为一个像素都不变。 */
-  background: linear-gradient(
-    90deg,
+  /* 压在箭头/文字**下面**。热区是 SC 根（z-index:10），负层不会漏到书页下面；
+     指引带不是 SC，负层会挂到 .reader-tour（z-index:12）—— 两边都安全。
+     几何上本来也不重叠（光柱半宽 16px，箭头在热区正中 38px 处），
+     但那是「半径 < 热区半宽」这个前提在兜着，写死 z-index 免得日后调大半径就压住字。 */
+  z-index: -1;
+  /* 圆心在左右纸缘；右侧由下面那条镜像规则覆盖 */
+  --veil-x: 0%;
+  background: radial-gradient(
+    ellipse calc(var(--tap-w, 76px) * 0.21) 50% at var(--veil-x) 50%,
     var(--reader-accent-veil, color-mix(in srgb, var(--accent) 9%, transparent)),
     transparent
   );
 }
 
-.tap-zone[data-side='right']::after {
-  background: linear-gradient(
-    270deg,
-    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 9%, transparent)),
-    transparent
-  );
+.tap-zone[data-side='right']::after,
+.tour-zone[data-side='right']::after {
+  --veil-x: 100%;
 }
 
-.tap-zone:hover::after {
-  opacity: 1;
+/* ---------- 光柱呼吸（悬停光柱与首次指引共用） ----------
+   首次指引的光柱在停留时间里亮暗起伏 4 个来回（2.5s × 4 = TOUR_MS，见 ReaderView）；
+   悬停光柱引用同一套，所以两边节奏与相位完全一致。
+   只动 opacity，所以箭头和文字是**稳的** —— 它们不该跟着一起闪。
+   刻意**不写** @media (prefers-reduced-motion) 兜底：本项目已定下动效开关归应用自己管
+   （设置 →「翻页动画」），不跟随系统，理由见 prefs.tsx 里 pageAnim 那段注释。 */
+.tour-zone::after {
+  animation: veil-breath 2.5s ease-in-out infinite;
+}
+
+/* 退场之后把呼吸**冻结**在当前相位，别让它继续空转。
+   ⚠️ 这里刻意用 paused 而不是 `animation: none`：none 会让动画对 opacity 的
+   控制立刻失效，而伪元素没有别的 opacity 声明 → 瞬间弹回 1（全亮）再跟着父级
+   淡出，也就是退场时闪一下。paused 保留当前计算值，淡出是连续的。 */
+.reader-tour[data-off='true'] .tour-zone::after {
+  animation-play-state: paused;
+}
+
+@keyframes veil-breath {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 /* ---------- 首次进入的翻页指引 ----------
@@ -1269,23 +1355,27 @@ select {
 }
 
 /* 指引带与热区同宽同位置，所以也要跟着纸张走。
-   浓淡同上：自定义配色用反解出来的实色，内置主题回落老的 11%。 */
+   它的提示**刻意与悬停态一模一样**（见上面 .tap-zone::after 那段）——
+   它就是「不用悬停的悬停态」：形状必须一致，否则教的是另一个样子。
+   于是那层极淡的整条被去掉后，这里也同步只剩一根竖光柱（共用同一条规则，
+   不用另写）。曾经它比悬停态浓一档（11% vs 9%）打底，那是在「整条发光」的年代。
+   唯一的差别是**时间上的**：悬停是「浮现 + 呼吸」（先 0.18s 淡入、再进呼吸），
+   指引带没有那次悬停动作，一进场就在呼吸。形状、浓淡、节奏、相位全同
+   （同一份背景规则 + 同一套 veil-breath keyframes）。
+   ⚠️ 副作用如实记一笔：箭头/文字现在落在**没有底色**的热区里，只靠箭头上的
+   --reader-accent 着色来提示。若主人反馈「首次指引太不明显」，最省事的做法是
+   给 .tour-zone 单独加回那层整条（一条 linear-gradient，见上面注释里的复原步骤），
+   而**不要**去加宽光柱 —— 光柱是悬停反馈的形状，两者同形这条约束不能破。
+   ⚠️ 另有一处节奏不齐：箭头自己的 tour-nudge 是 1.9s（含 0.7→1 的透明度起伏），
+   光柱 veil-breath 是 2.5s。两个周期不同步，观感上可能略杂。若主人觉得乱，
+   把 tour-nudge 里的 opacity 去掉（只留位移）是最干净的解法，不必改周期。
+   ——现在悬停态也呼吸了，这条建议的适用面更大了一档。 */
 .tour-zone[data-side='left'] {
   left: var(--page-x, 0px);
-  background: linear-gradient(
-    90deg,
-    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 11%, transparent)),
-    transparent
-  );
 }
 
 .tour-zone[data-side='right'] {
   right: var(--page-x, 0px);
-  background: linear-gradient(
-    270deg,
-    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 11%, transparent)),
-    transparent
-  );
 }
 
 .tour-arrow {

@@ -313,6 +313,19 @@ export function readerAccent(paperColor: string, base: string): string {
 export const VEIL_TARGET = 1.35
 
 /**
+ * 「极淡那一档」—— 翻页热区悬停时**整条**打底用的浓度。
+ *
+ * 刻意压在 VEIL_TARGET 之下：`veilColor` 给 veil 的定位是「保证一眼看得见」，
+ * 但整条不再是主角了 —— 悬停时吸引视线的是叠在上面的椭圆光晕（用强档），
+ * 整条只要「隐约知道这一条都能点」就够。1.35 → 1.12 大约是感知差的三分之一，
+ * 对应内置主题那条 `color-mix(accent 3.5%)`（老的 9% 的三分之一多）。
+ *
+ * ⚠️ 这一档**必须**和光晕用不同的强度。同色同透明度叠在一起时，
+ * 上面那层完全看不出来 —— 光晕会等于白做。
+ */
+export const VEIL_SOFT_TARGET = 1.12
+
+/**
  * 把强调色**按纸反解**成一层可知觉的淡色（pre-blend 成实色）。
  *
  * 为什么不能像原来那样写死 `color-mix(accent 9%, transparent)`：
@@ -427,7 +440,9 @@ export function readerColorVars(
     // 翻页热区 / 首次指引那两条**叠在纸上的淡色带**。不能写死 alpha ——
     // 同一个百分比在深纸和浅纸上观感差十倍（见 veilColor 的说明）。
     // 这里给的是已经混好纸色的**实色**，于是"保证看得见"在像素上成立。
+    // 强弱两档：强档给椭圆光晕，极淡档给整条打底（见 VEIL_SOFT_TARGET）。
     vars['--reader-accent-veil'] = veilColor(paper, a)
+    vars['--reader-accent-veil-soft'] = veilColor(paper, a, VEIL_SOFT_TARGET)
   }
   return vars
 }
