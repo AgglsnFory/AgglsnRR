@@ -1,38 +1,58 @@
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import type { Book } from '../api'
 import { api, humanSize, isReadable } from '../api'
 
+/**
+ * 逐本各取各的封面，互不牵连。
+ *
+ * ⚠️ 这里原来是一个「一个 for 循环 + 一个 cancelled 标志」的写法，有个真 bug：
+ * `pending.forEach(b => requested.add(b.id))` 在**循环开始前**就把所有 id 记成了
+ * 「已请求」，而循环是 `await` 着一本本取的。此时只要 `books` 换了身份（重新扫描、
+ * 移除一本书、书库重载都会换），effect 的清理函数就把 `cancelled` 置真 → 循环在
+ * 下一次迭代直接 `return` → **剩下那些 id 已在 requested 里、却从没取过** →
+ * 它们的封面永远停在灰底占位，非重启应用不能恢复。
+ *
+ * 所以现在：每本一个独立的请求，没有共享的取消标志，`books` 怎么变都不影响
+ * 已经飞出去的那些；失败记进 failed 免得每次都重试同一本。
+ */
 function useCoverUrls(books: Book[]): Record<number, string> {
   const [urls, setUrls] = useState<Record<number, string>>({})
-  const requested = useRef(new Set<number>())
+  const inFlight = useRef(new Set<number>())
+  const failed = useRef(new Set<number>())
   const created = useRef<string[]>([])
+  const alive = useRef(true)
 
   useEffect(() => {
-    const pending = books.filter((b) => b.hasCover && !requested.current.has(b.id))
-    if (!pending.length) return
-    let cancelled = false
-    pending.forEach((b) => requested.current.add(b.id))
-    void (async () => {
-      for (const book of pending) {
-        if (cancelled) return
+    alive.current = true
+    for (const book of books) {
+      if (!book.hasCover) continue
+      if (inFlight.current.has(book.id) || failed.current.has(book.id)) continue
+      inFlight.current.add(book.id)
+      void (async () => {
         try {
           const bytes = await api.getCover(book.id)
-          if (!bytes || bytes.byteLength === 0 || cancelled) continue
+          if (!bytes || bytes.byteLength === 0) {
+            failed.current.add(book.id)
+            return
+          }
+          if (!alive.current) return
           const url = URL.createObjectURL(new Blob([bytes]))
           created.current.push(url)
           setUrls((prev) => ({ ...prev, [book.id]: url }))
         } catch {
-          /* 单本封面失败不影响书架 */
+          /* 单本封面失败不影响书架 —— 它会退回生成的封面 */
+          failed.current.add(book.id)
+        } finally {
+          inFlight.current.delete(book.id)
         }
-      }
-    })()
-    return () => {
-      cancelled = true
+      })()
     }
   }, [books])
 
   useEffect(
     () => () => {
+      alive.current = false
       created.current.forEach((u) => URL.revokeObjectURL(u))
       created.current = []
     },
@@ -40,6 +60,17 @@ function useCoverUrls(books: Book[]): Record<number, string> {
   )
 
   return urls
+}
+
+/**
+ * 由书名算一个稳定的色相：同一本书每次都是同一个颜色，不会刷一次变一个。
+ * 只用来给「生成封面」上色，所以不追求区分度，只要求稳定。
+ */
+function hueOf(book: Book): number {
+  const seed = book.title || String(book.id)
+  let h = 7
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360
+  return h
 }
 
 interface Props {
@@ -67,9 +98,15 @@ export default function BookGrid({ books, onOpen, onRemove }: Props) {
               {covers[book.id] ? (
                 <img src={covers[book.id]} alt="" />
               ) : (
-                <div className="card-ph">
-                  <div style={{ fontSize: 20, opacity: 0.45 }}>▤</div>
-                  {book.title.slice(0, 24)}
+                /* 没有封面就现生成一张：书名 + 作者 + 由书名定色的书脊。
+                   txt / mp3 天生没有封面，图少的 EPUB 里也常常一张图都没有 ——
+                   这些书原来是一块灰底，摆在书架上看着像「读不出来」，
+                   而不是「这本书本来就没封面」。 */
+                <div className="card-ph" style={{ '--ph-h': hueOf(book) } as CSSProperties}>
+                  <span className="card-ph-title">{book.title}</span>
+                  <span className="card-ph-author">
+                    {book.author || book.format.toUpperCase()}
+                  </span>
                 </div>
               )}
               <span className="card-badge" data-pending={!readable}>

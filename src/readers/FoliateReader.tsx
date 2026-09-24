@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
+import { repairEpubResources } from './epubRepair'
 import type { ReaderProps, TocItem } from './types'
 
 /**
@@ -47,6 +48,7 @@ export default function FoliateReader({
   onProgress,
   onReady,
   onToc,
+  onSelect,
 }: ReaderProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<any>(null)
@@ -58,11 +60,13 @@ export default function FoliateReader({
   prefsRef.current = prefs
   const frameRef = useRef(frame)
   frameRef.current = frame
-  const cbRef = useRef({ onProgress, onReady, onToc })
-  cbRef.current = { onProgress, onReady, onToc }
+  const cbRef = useRef({ onProgress, onReady, onToc, onSelect })
+  cbRef.current = { onProgress, onReady, onToc, onSelect }
 
   /** 已经挂过转发器的书页 document（每翻一章就换一份，靠 load 事件续挂） */
   const hookedDocs = useRef(new WeakSet<Document>())
+  /** 已经挂过划词监听的书页 document */
+  const hookedSel = useRef(new WeakSet<Document>())
 
   /**
    * 把书页 iframe 里的按键转回宿主。
@@ -88,6 +92,52 @@ export default function FoliateReader({
   /** 把主题与排版参数注进书页。foliate 唯一的口子是 renderer.setStyles()。 */
   const applyTypography = useCallback(() => {
     applyFoliateLayout(viewRef.current?.renderer, prefsRef.current, frameRef.current)
+  }, [])
+
+  /**
+   * 把书页里的**划词**转回宿主。
+   *
+   * 与按键转发同一个成因：选区在 iframe 里，宿主拿不到。这里读出来的是
+   * 文本 + 选区矩形，矩形要**换算到宿主坐标**（iframe 自身的 rect + 选区在
+   * iframe 视口里的偏移），因为释义卡是宿主的元素，用的是宿主的坐标系。
+   *
+   * mouseup 之后要等一下再读：WebKit/Chromium 在 mouseup 的同一帧里选区还会
+   * 再收一次（把结尾的空白剔掉），立刻读会多出一个空格。
+   */
+  const hookSelection = useCallback((doc: Document | null | undefined) => {
+    if (!doc || hookedSel.current.has(doc)) return
+    hookedSel.current.add(doc)
+
+    const report = () => {
+      const cb = cbRef.current.onSelect
+      if (!cb) return
+      const sel = doc.getSelection()
+      const text = sel?.toString().trim() ?? ''
+      if (!text || !sel || sel.rangeCount === 0) {
+        cb({ text: '', rect: null })
+        return
+      }
+      const rangeRect = sel.getRangeAt(0).getBoundingClientRect()
+      const frameEl = doc.defaultView?.frameElement as HTMLElement | null
+      const hostRect = frameEl?.getBoundingClientRect()
+      cb({
+        text,
+        rect: hostRect
+          ? {
+              left: hostRect.left + rangeRect.left,
+              top: hostRect.top + rangeRect.top,
+              width: rangeRect.width,
+              height: rangeRect.height,
+            }
+          : null,
+      })
+    }
+
+    doc.addEventListener('mouseup', () => window.setTimeout(report, 20))
+    // 用键盘选词（Shift + 方向键）也要能查
+    doc.addEventListener('keyup', (e) => {
+      if (e.shiftKey) report()
+    })
   }, [])
 
   useEffect(() => {
@@ -123,6 +173,17 @@ export default function FoliateReader({
         await view.open(file)
         if (cancelled) return
 
+        // 「图在包里、清单里没有」的书要先把清单补齐，否则插图一张都出不来。
+        // 必须卡在 open 与 init 之间：resources 是 open 建的，资源是 init 之后才查的。
+        // 修不了（非 EPUB、zip 坏了）就按原样读 —— 这是加分项，不该拦住看书。
+        try {
+          const added = await repairEpubResources(view.book, file)
+          if (added) console.info(`补齐清单里缺失的资源 ${added} 项`)
+        } catch (e) {
+          console.warn('资源清单修复跳过', e)
+        }
+        if (cancelled) return
+
         // ⚠️ view.init() 的参数**必须**是对象。
         // foliate 的签名是 `async init({ lastLocation, showTextStart })`，
         // 没有 `= {}` 默认值 —— 传 undefined 会直接抛
@@ -131,9 +192,15 @@ export default function FoliateReader({
         await view.init(initial.current ? { lastLocation: initial.current } : {})
         if (cancelled) return
 
-        // 键盘转发：先补挂当前这一页，再跟着后续每次章节加载续挂
-        view.renderer?.addEventListener('load', (e: any) => hookKeys(e.detail?.doc))
-        for (const c of view.renderer?.getContents?.() ?? []) hookKeys(c.doc)
+        // 键盘转发 + 划词监听：先补挂当前这一页，再跟着后续每次章节加载续挂
+        view.renderer?.addEventListener('load', (e: any) => {
+          hookKeys(e.detail?.doc)
+          hookSelection(e.detail?.doc)
+        })
+        for (const c of view.renderer?.getContents?.() ?? []) {
+          hookKeys(c.doc)
+          hookSelection(c.doc)
+        }
 
         applyTypography()
         cbRef.current.onToc(flattenToc(view.book?.toc))
@@ -169,7 +236,7 @@ export default function FoliateReader({
       host.innerHTML = ''
       viewRef.current = null
     }
-  }, [book.id, book.title, applyTypography, hookKeys])
+  }, [book.id, book.title, applyTypography, hookKeys, hookSelection])
 
   useEffect(() => {
     if (ready) applyTypography()

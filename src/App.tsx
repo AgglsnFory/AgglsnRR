@@ -10,6 +10,7 @@ import TitleBar from './components/TitleBar'
 import { readerColorVars } from './palette'
 import { readerColors, usePrefs, useResolvedTheme } from './prefs'
 import ReaderView from './views/ReaderView'
+import SearchView from './views/SearchView'
 
 /** 自定义配色要覆盖的那几个变量（取值无关，只为拿到键名）。
  * 必须把 accent 也传进去，否则 `--reader-accent` 不在清理名单里，
@@ -161,7 +162,15 @@ export default function App() {
     <div className="shell">
       <TitleBar
         surface="chrome"
-        center={tab === 'settings' ? '设置' : tab === 'recent' ? '最近在读' : '书库'}
+        center={
+          tab === 'settings'
+            ? '设置'
+            : tab === 'search'
+              ? '全文搜索'
+              : tab === 'recent'
+                ? '最近在读'
+                : '书库'
+        }
         left={
           <>
             <span className="rail-mark" aria-hidden />
@@ -190,9 +199,17 @@ export default function App() {
                 onAddDir={addDir}
                 onRemoveDir={removeDir}
                 onRescan={rescan}
+                onBooksChanged={() => void refresh()}
                 onNotify={notify}
               />
             </div>
+          ) : tab === 'search' ? (
+            <SearchView
+              books={books}
+              onOpen={openBook}
+              onNotify={notify}
+              onGoSettings={() => setTab('settings')}
+            />
           ) : (
             <>
               <div className="topbar">

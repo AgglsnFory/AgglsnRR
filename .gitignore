@@ -12,3 +12,10 @@ _*.log
 # （WorkBuddy 的 safe-delete 会拦 vite 清空 dist，改用这个目录验证构建）
 .build-check
 .dist-old
+# 离线词典源文件（朗道英汉/汉英，约 41MB）
+# 是 stardict2tsv.py 的产物、也是「cargo clean 会连 data/dict 一起清掉」的后悔药，
+# 单独存一份在这里，不进 git（体积太大且可重建）。
+tools/dict-data
+# design/epubcheck.mjs 的输入数据（由 tools/epubcheck_dump.py 从当前书库导出，
+# 是本机书库的快照，不该进版本库）
+design/epubcheck.json

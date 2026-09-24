@@ -202,3 +202,108 @@ pub fn read_mobi(data: &[u8]) -> Option<MobiMeta> {
         cover,
     })
 }
+
+/// PalmDOC 压缩（MOBI 里最常见的 compression=2）。
+///
+/// 它是一个 LZ77 变体，按「首字节」分四档：
+///   0x00          → 字面量 0（NUL）
+///   0x01..=0x08   → 接下来 c 个字节原样照抄
+///   0x09..=0x7F   → 就是这一个字节本身
+///   0x80..=0xBF   → 两字节组成 back-reference：d = 11 位距离、l = 3 位长度+3
+///   0xC0..=0xFF   → 空格 + (c ^ 0x80)，专为英文书的空格做的便宜编码
+///
+/// 逐条按规范写，没有走捷径：这条链上错一位，整本书就是乱码，
+/// 而且**不会报错**——乱码照样能建索引，只是搜谁都搜不到。
+fn unpalmdoc(src: &[u8]) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::with_capacity(src.len() * 2);
+    let mut i = 0usize;
+    while i < src.len() {
+        let c = src[i];
+        i += 1;
+        match c {
+            0x00 => out.push(0),
+            0x01..=0x08 => {
+                let n = c as usize;
+                let end = i.checked_add(n)?.min(src.len());
+                out.extend_from_slice(&src[i..end]);
+                i = end;
+            }
+            0x09..=0x7F => out.push(c),
+            0x80..=0xBF => {
+                let lo = *src.get(i)?;
+                i += 1;
+                let pair = ((c as u32) << 8) | lo as u32;
+                let distance = ((pair >> 3) & 0x07FF) as usize;
+                let length = ((pair & 0x07) as usize) + 3;
+                // 距离为 0 或越过已解出的内容都是坏数据，认怂退出
+                if distance == 0 || distance > out.len() {
+                    return None;
+                }
+                let mut at = out.len() - distance;
+                for _ in 0..length {
+                    let b = *out.get(at)?;
+                    out.push(b);
+                    at += 1;
+                }
+            }
+            _ => {
+                out.push(0x20);
+                out.push(c ^ 0x80);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// 抽出 MOBI / AZW3 / PRC 的**正文**（给全文检索建索引用）。
+///
+/// 与 `read_mobi` 的分工：那个只读元数据与封面（翻开书就要用，必须快），
+/// 这个要把几兆的解压+剥标记跑完，慢得多，只在建索引时调。
+///
+/// 抽不到就返回 None —— 调用方把它记进「这本书没建成索引」，不影响别的书。
+/// 已知不支持：`compression=17480`（HUFF/CDIC，字典压缩，解压表本身也是
+/// 一套专有格式）与带 DRM 的书。
+pub fn read_mobi_text(data: &[u8]) -> Option<String> {
+    let offs = record_offsets(data)?;
+    let rec0 = record(data, &offs, 0)?;
+
+    // PalmDOC 头（记录 0 的前 16 字节）里才是正文的长度与记录数
+    let compression = be16(rec0, 0)?;
+    let text_len = be32(rec0, 4)? as usize;
+    let text_records = be16(rec0, 8)? as usize;
+    let encryption = be16(rec0, 12).unwrap_or(0);
+    if encryption != 0 {
+        return None;
+    }
+    if text_records == 0 || text_records > 65_535 {
+        return None;
+    }
+
+    // 编码只写在 MOBI 头里（偏移 28 = MOBI 头的 text Encoding）；
+    // 纯 PalmDOC（TEXtREAd）没有这个头，给 0 让 decode 交给 chardetng 猜
+    let has_mobi_header = rec0.get(16..20) == Some(b"MOBI");
+    let encoding = if has_mobi_header { be32(rec0, 28).unwrap_or(65001) } else { 0 };
+
+    let mut raw: Vec<u8> = Vec::with_capacity(text_len.min(64 << 20));
+    for i in 1..=text_records {
+        let rec = record(data, &offs, i)?;
+        match compression {
+            // 1 = 不压缩。老 PRC 有这种，直接拼
+            1 => raw.extend_from_slice(rec),
+            2 => raw.extend_from_slice(&unpalmdoc(rec)?),
+            // 17480 = HUFF/CDIC，需要 HUFF 解压表，暂不支持
+            _ => return None,
+        }
+        // 已经够 text_len 就别再解后面的（尾记录通常是索引/图片）
+        if raw.len() >= text_len {
+            break;
+        }
+    }
+    raw.truncate(text_len.min(raw.len()));
+
+    let text = decode(&raw, encoding);
+    if text.is_empty() {
+        return None;
+    }
+    Some(crate::markup::html_to_text(&text))
+}

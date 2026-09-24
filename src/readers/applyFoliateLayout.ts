@@ -30,7 +30,19 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
   // 少了这个属性后，`#scrollTo` 走同步分支（containerPosition = offset），
   // 依然正常返回，不会挂住 —— 已核对 paginator.js:930 的两个分支。
 
-  renderer.setStyles(`
+  renderer.setStyles(`${shell(fg, bg, accent)}${p.bookStyle ? '' : typography(p)}`)
+}
+
+/**
+ * 外壳：底色、字色、链接色、图片兜底 —— 这几样**永远**由我们定，
+ * 不管用户选了「书的格式」还是「我的格式」。
+ *
+ * 底色不让步的理由很实际：书自带的 `body { background: white }` 比主题更强势，
+ * 让书说了算就等于放弃了日夜主题 —— 深色主题下打开一本白底书会直接把人晃瞎。
+ * 图片那条也留着：它是防止整页被一张超宽图撑破的兜底，不是排版偏好。
+ */
+function shell(fg: string, bg: string, accent: string): string {
+  return `
     /* ⚠️ 这一行是「纸色」真正的落点，不是可选项。
        foliate 在 iframe load 时把当时的背景抓走存成 docBackground
        （paginator.js:253），紧接着用**内联**样式把 body 背景清成 none
@@ -47,6 +59,26 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
        ——是不是设了它之后就一定能覆盖整个版心？实测：版心内的纸色
        与 .reader 完全一致（截图众数 73.6% 命中设定值），没有露底。 */
     :root { --theme-bg-color: ${bg}; }
+    body {
+      color: ${fg};
+      /* 见上面那段注释：这条会被 foliate 的内联 background:none 压住，
+         它只在"被 foliate 读到"的那一刻起作用，真正画纸的是 --theme-bg-color */
+      background: ${bg};
+    }
+    img, svg, video { max-width: 100%; height: auto; }
+    a { color: ${accent}; }
+    ::selection { background: color-mix(in srgb, ${accent} 26%, transparent); }
+  `
+}
+
+/**
+ * 用户调的排版。**全部集中在这一个函数里**，因为「原文格式」按钮要能整套关掉它。
+ *
+ * 关掉的判据很简单：只要有一条漏在外面，那个参数就仍然以 `!important` 压在书上，
+ * 「原文格式」就变成半个谎言 —— 用户会看到字号变回去了、行距没变，比不给开关更糟。
+ */
+function typography(p: Prefs): string {
+  return `
     html { font-size: ${p.fontSize}px; }
     body {
       font-size: 1rem;
@@ -55,11 +87,8 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
       font-family: ${FONT_FAMILIES[p.fontFamily].css};
       text-align: ${p.align};
       text-indent: 0;
-      color: ${fg};
-      /* 见上面那段注释：这条会被 foliate 的内联 background:none 压住，
-         它只在"被 foliate 读到"的那一刻起作用，真正画纸的是 --theme-bg-color */
-      background: ${bg};
-      /* 中文排版三件套：避头尾断行、标点悬挂、西文连字。缺了会有廉价感 */
+      /* 中文排版三件套：避头尾断行、标点悬挂、西文连字。缺了会有廉价感。
+         保留在这里是因为书自己的 CSS 基本不管这些。 */
       line-break: strict;
       hanging-punctuation: allow-end;
       overflow-wrap: break-word;
@@ -93,8 +122,5 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
     }
     p { text-indent: ${p.indent}em !important; margin: 0 0 0.55em; }
     h1, h2, h3, h4, h5, h6, blockquote, li, td, th, figcaption, caption { text-indent: 0; }
-    img, svg, video { max-width: 100%; height: auto; }
-    a { color: ${accent}; }
-    ::selection { background: color-mix(in srgb, ${accent} 26%, transparent); }
-  `)
+  `
 }

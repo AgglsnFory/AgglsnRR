@@ -1,6 +1,14 @@
-import { useEffect, useState } from 'react'
-import type { ConverterStatus } from '../api'
-import { api } from '../api'
+import { open } from '@tauri-apps/plugin-dialog'
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  ConverterStatus,
+  DictFile,
+  DictStatus,
+  IndexReport,
+  IndexStatus,
+  MissingBook,
+} from '../api'
+import { api, humanSize } from '../api'
 import TypeControls from './TypeControls'
 
 interface Props {
@@ -9,6 +17,8 @@ interface Props {
   onAddDir: () => void
   onRemoveDir: (path: string) => void
   onRescan: () => void
+  /** 清理完失效图书后要刷新书库列表（书架上那本已经不存在的书该消失了） */
+  onBooksChanged: () => void
   onNotify: (message: string) => void
 }
 
@@ -18,6 +28,7 @@ export default function SettingsPanel({
   onAddDir,
   onRemoveDir,
   onRescan,
+  onBooksChanged,
   onNotify,
 }: Props) {
   /**
@@ -26,13 +37,146 @@ export default function SettingsPanel({
    */
   const [converter, setConverter] = useState<ConverterStatus | null>(null)
   const [clearing, setClearing] = useState(false)
+  const [status, setStatus] = useState<IndexStatus | null>(null)
+  const [building, setBuilding] = useState(false)
+  /** 上次建索引没成功的书与原因。不显示的话「失败 3 本」等于没说 */
+  const [problems, setProblems] = useState<IndexReport['problems']>([])
+
+  /**
+   * 源文件已经不在了的书。`null` = 还没查过（按钮显示「检查失效图书」），
+   * 空数组 = 查过、没有（显示「没有失效的图书」）。
+   *
+   * 刻意分两步：先查后删。这些书的记录里带着书签和阅读进度，
+   * 而「文件不见了」的原因常常是暂时的（移动硬盘没插、网盘同步到一半），
+   * 一声不响就清掉等于把用户的笔记也一起扔了。
+   */
+  const [missing, setMissing] = useState<MissingBook[] | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+
+  const checkMissing = async () => {
+    setChecking(true)
+    try {
+      setMissing(await api.missingBooks())
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const cleanMissing = async () => {
+    setCleaning(true)
+    try {
+      const report = await api.cleanMissingBooks()
+      setMissing(null)
+      onBooksChanged()
+      onNotify(
+        report.removed
+          ? `已清理 ${report.removed} 本源文件已不在的书`
+          : '没有需要清理的书',
+      )
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setCleaning(false)
+    }
+  }
+
+  const refreshIndex = useCallback(() => {
+    api
+      .indexStatus()
+      .then(setStatus)
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     api
       .converterStatus()
       .then(setConverter)
       .catch(() => {})
+    refreshIndex()
+  }, [refreshIndex])
+
+  const build = async (force = false) => {
+    setBuilding(true)
+    try {
+      const report = await api.buildIndex(force)
+      setProblems(report.problems)
+      refreshIndex()
+      onNotify(`索引完成：新增 ${report.indexed} 本，跳过 ${report.skipped} 本，失败 ${report.failed} 本`)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBuilding(false)
+    }
+  }
+
+  const dropIndex = async () => {
+    try {
+      const removed = await api.clearIndex()
+      setProblems([])
+      refreshIndex()
+      onNotify(removed ? `已清掉 ${removed} 本书的索引` : '索引本来就是空的')
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  // ---- 离线词典 ----
+
+  const [dict, setDict] = useState<DictStatus | null>(null)
+  const [files, setFiles] = useState<DictFile[]>([])
+  const [importing, setImporting] = useState<string | null>(null)
+
+  const refreshDict = useCallback(() => {
+    api
+      .dictStatus()
+      .then(setDict)
+      .catch(() => {})
+    api
+      .listDictFiles()
+      .then(setFiles)
+      .catch(() => {})
   }, [])
+
+  useEffect(() => {
+    refreshDict()
+  }, [refreshDict])
+
+  const doImport = async (path: string, label: string) => {
+    setImporting(label)
+    try {
+      const report = await api.importDict(path)
+      refreshDict()
+      // 替换了多少条要说出来：同一部词典导第二遍时，用户需要知道「没有翻倍」
+      const replaced = report.replaced ? `，替换旧版 ${report.replaced.toLocaleString()} 条` : ''
+      onNotify(`已导入《${report.book}》${report.entries.toLocaleString()} 条${replaced}`)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setImporting(null)
+    }
+  }
+
+  const pickAndImport = async () => {
+    const picked = await open({
+      multiple: false,
+      title: '选择词典文件（TSV）',
+      filters: [{ name: '词典 TSV', extensions: ['tsv'] }],
+    })
+    if (typeof picked === 'string') await doImport(picked, '正在导入…')
+  }
+
+  const dropDict = async (book: string) => {
+    try {
+      const removed = await api.removeDict(book)
+      refreshDict()
+      onNotify(`已移除《${book}》（${removed.toLocaleString()} 条）`)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const clearCache = async () => {
     setClearing(true)
@@ -81,11 +225,165 @@ export default function SettingsPanel({
       </div>
 
       <div className="group">
+        <div className="group-head">清理失效图书</div>
+        <p className="group-desc">
+          你在硬盘上直接删掉的电子书，书库里还会留着一条记录（书签与阅读进度也在里面）。
+          这里先<b>查出来给你看</b>，确认之后再清 —— 因为文件「不见了」常常是暂时的：
+          移动硬盘没插、网盘同步到一半，都会看起来像被删了。
+          <b>清理只删记录，不碰硬盘上的任何文件。</b>
+        </p>
+        {missing === null ? (
+          <div className="group-foot">
+            <button className="btn" onClick={() => void checkMissing()} disabled={checking}>
+              {checking ? '正在检查…' : '检查失效图书'}
+            </button>
+          </div>
+        ) : missing.length === 0 ? (
+          <div className="group-foot">
+            <span className="dir-path">没有失效的图书，书库是齐的。</span>
+            <button className="btn" onClick={() => setMissing(null)}>
+              知道了
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="dir-row">
+              <span className="dir-path">
+                发现 <b>{missing.length}</b> 本的源文件已不在（下面列出前 50 本）
+              </span>
+            </div>
+            <div className="missing-list">
+              {missing.slice(0, 50).map((book) => (
+                <div className="missing-row" key={book.id}>
+                  <span className="missing-title" title={book.title}>
+                    {book.title}
+                  </span>
+                  <span className="missing-path" title={book.path}>
+                    {book.path}
+                  </span>
+                </div>
+              ))}
+              {missing.length > 50 && (
+                <div className="missing-row">
+                  <span className="missing-path">…还有 {missing.length - 50} 本</span>
+                </div>
+              )}
+            </div>
+            <div className="group-foot">
+              <button
+                className="btn btn-primary"
+                onClick={() => void cleanMissing()}
+                disabled={cleaning}
+              >
+                {cleaning ? '正在清理…' : `确认清理这 ${missing.length} 本`}
+              </button>
+              <button className="btn" onClick={() => setMissing(null)} disabled={cleaning}>
+                取消
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="group">
         <div className="group-head">主题与排版</div>
         <p className="group-desc">
           这里的设置与阅读时的「排版」抽屉是同一份，改完立刻全局生效并持久化。
         </p>
         <TypeControls />
+      </div>
+
+      <div className="group">
+        <div className="group-head">全文搜索索引</div>
+        <p className="group-desc">
+          全文搜索需要先把每本书的正文抽出来存一份可搜索的副本（<b>只读</b>：不改动、
+          不搬动原文件，删掉只是下次要重建）。抽正文用与阅读引擎同一套解析：
+          EPUB / MOBI / AZW3 / FB2 直接抽，TXT / Markdown / HTML 剥掉标记，
+          DOC 之类要先在本应用里打开过一次（那样才会经过 Calibre 转换）。
+          PDF 暂不建索引。
+        </p>
+        <div className="dir-row">
+          <span className="dir-path">
+            {status === null
+              ? '正在读取…'
+              : `已索引 ${status.indexed} / ${status.books} 本 · ${status.chars.toLocaleString()} 字`}
+          </span>
+          {status && status.indexed < status.books && <span className="pill">未完成</span>}
+        </div>
+        {problems.length > 0 && (
+          <p className="group-desc">
+            上次没建成的：
+            {problems.map((p) => `${p.title}（${p.reason}）`).join('；')}
+          </p>
+        )}
+        <div className="group-foot">
+          <button className="btn btn-primary" onClick={() => build()} disabled={building}>
+            {building ? '正在建立索引…' : '建立索引'}
+          </button>
+          {/* 重建：抽正文的规则以后若调整，已有索引不会自己更新，得能强制重抽 */}
+          <button className="btn" onClick={() => build(true)} disabled={building || !status?.indexed}>
+            强制重建
+          </button>
+          <button className="btn" onClick={dropIndex} disabled={building || !status?.indexed}>
+            清除索引
+          </button>
+        </div>
+      </div>
+
+      <div className="group">
+        <div className="group-head">离线词典</div>
+        <p className="group-desc">
+          阅读时划词查询，走本地词典，<b>不联网</b>。词典是可替换的：用
+          <b>tools/stardict2tsv.py</b> 把任何 StarDict 词典转成 TSV，放进
+          <b>data/dict</b> 目录（或在下面从任意位置导入），这里就会列出来。
+          词典存在单独的 dict.db 里，与书库分开 —— 删词典不影响书和阅读进度。
+        </p>
+        {dict && dict.books.length > 0 ? (
+          dict.books.map((b) => (
+            <div className="dir-row" key={b.name}>
+              <span className="dir-path" title={b.name}>
+                {b.name}
+              </span>
+              <span className="pill">{b.entries.toLocaleString()} 条</span>
+              <button className="btn" onClick={() => dropDict(b.name)}>
+                移除
+              </button>
+            </div>
+          ))
+        ) : (
+          <div className="dir-row">
+            <span className="dir-path">还没有词典</span>
+          </div>
+        )}
+
+        {files.length > 0 && (
+          <>
+            <p className="group-desc">
+              在 data/dict 里发现 {files.length} 个词典文件，点「导入」即可用：
+            </p>
+            {files.map((f) => (
+              <div className="dir-row" key={f.path}>
+                <span className="dir-path" title={f.path}>
+                  {f.name} · {humanSize(f.bytes)}
+                </span>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => doImport(f.path, f.name)}
+                  disabled={!!importing}
+                >
+                  {importing === f.name ? '导入中…' : '导入'}
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+
+        <div className="group-foot">
+          {/* 几十万条的导入要几秒，按钮上直接顶着状态，免得用户以为没反应 */}
+          <button className="btn" onClick={pickAndImport} disabled={!!importing}>
+            {importing && !files.some((f) => f.name === importing) ? '正在导入…' : '从文件导入…'}
+          </button>
+        </div>
       </div>
 
       <div className="group">

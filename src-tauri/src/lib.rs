@@ -1,9 +1,12 @@
 mod convert;
 mod cover;
 mod db;
+mod dict;
+mod extract;
 mod markup;
 mod mobi;
 mod scanner;
+mod search;
 mod text;
 
 use std::collections::HashMap;
@@ -26,6 +29,12 @@ pub struct AppState {
     covers: PathBuf,
     /// Calibre 转换产物的缓存目录（见 convert.rs）
     converted: PathBuf,
+    /// 词典库（dict.db）。与书库分开：词典是可替换的参考资料，
+    /// 几十万条、几十 MB，不该混进用户自己的数据里
+    dict: Mutex<Connection>,
+    /// 放词典源文件的目录（`data/dict`）。设置页在这里找现成的 TSV，
+    /// 让用户不必自己去翻文件系统
+    dict_dir: PathBuf,
 }
 
 fn db_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
@@ -182,11 +191,72 @@ fn rescan_all(state: State<'_, AppState>) -> Res<ScanSummary> {
 }
 
 /// 只从书库移除索引，不动硬盘上的原文件（引用式书库的核心承诺）。
+/// 删一本书，并顺手收掉它留在磁盘上的两份缓存：封面图与转换产物。
+///
+/// 为什么要把「删记录」和「清缓存」绑在一起：以前只删数据库那一行，
+/// 封面就一直躺在 data/covers/ 里没人认领 —— 删十本书就多十个孤儿文件。
+/// 「清理失效图书」这种一次删几十本的操作，会把这些孤儿一次性放大。
+///
+/// 缓存文件删不掉不算失败（可能正被别的进程占用）：那只是留个垃圾文件，
+/// 而记录该删还得删。所以这里对 remove_file 的返回值故意不处理。
+fn purge_one(state: &AppState, conn: &Connection, id: i64) -> Res<()> {
+    let cover = db::cover_path_of(conn, id).map_err(err)?;
+    let source = db::get_source(conn, id).map_err(err)?;
+    db::delete_book(conn, id).map_err(err)?;
+    if let Some(path) = cover {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some((_, format, mtime)) = source {
+        if convert::needs_convert(&format) {
+            let _ = std::fs::remove_file(convert::cache_file(&state.converted, id, mtime));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn remove_book(state: State<'_, AppState>, id: i64) -> Res<Vec<Book>> {
     let conn = db_lock(&state)?;
-    db::delete_book(&conn, id).map_err(err)?;
+    purge_one(&state, &conn, id)?;
     db::list_books(&conn).map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanupReport {
+    /// 清掉了几本
+    removed: usize,
+    /// 被清掉的都是哪些（标题，供提示语里报数用）
+    titles: Vec<String>,
+}
+
+/// 列出源文件已经不在的书。纯查询，不改任何东西。
+#[tauri::command]
+fn missing_books(state: State<'_, AppState>) -> Res<Vec<db::MissingBook>> {
+    let conn = db_lock(&state)?;
+    db::missing_books(&conn).map_err(err)
+}
+
+/// 清掉源文件已经不在的书。
+///
+/// 刻意**不做成「扫描时自动清理」**：扫描是为了「发现新书」，
+/// 顺手删东西是两件事混在一起 —— 网盘同步到一半、移动硬盘没插的时候，
+/// 一次自动扫描就能把整柜书的记录（含书签与阅读进度）清空。
+/// 所以它必须是一个用户主动按的按钮，且中间隔着一次确认。
+#[tauri::command]
+fn clean_missing_books(state: State<'_, AppState>) -> Res<CleanupReport> {
+    let conn = db_lock(&state)?;
+    let gone = db::missing_books(&conn).map_err(err)?;
+    // 先把 id 收全再动手：purge_one 会写库，边查边删会把上面那个查询的游标搅乱
+    let mut titles = Vec::with_capacity(gone.len());
+    for book in gone {
+        purge_one(&state, &conn, book.id)?;
+        titles.push(book.title);
+    }
+    Ok(CleanupReport {
+        removed: titles.len(),
+        titles,
+    })
 }
 
 /// 取一本书的 (原文件路径, 格式, mtime)。
@@ -353,10 +423,215 @@ fn save_progress(
     db::save_progress(&conn, id, locator.as_deref(), percent.clamp(0.0, 1.0)).map_err(err)
 }
 
+// ---------- 全文检索 ----------
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct IndexReport {
+    indexed: usize,
+    /// 源文件没变过、沿用已有索引
+    skipped: usize,
+    failed: usize,
+    /// 没建成的书与原因（前端列给用户看，否则「失败 3 本」等于没说）
+    problems: Vec<IndexProblem>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexProblem {
+    title: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexStatus {
+    books: i64,
+    indexed: i64,
+    chars: i64,
+}
+
+/// 建立 / 增量更新全文索引。
+///
+/// `force = true` 忽略已有索引全部重抽（抽文本的规则改过之后需要它）。
+///
+/// 标 `async`：一本几百页的书要解压、剥标记、逐字切词，全库几十本可能跑上
+/// 半分钟。普通命令跑在主线程会把界面冻住 —— 那正是「点了没反应」的成因。
+/// 前端这边 await 期间显示进度文案即可；这里刻意不做进度事件：
+/// 建索引是低频动作，为它加一套事件通道不划算。
+#[tauri::command(async)]
+fn build_index(state: State<'_, AppState>, force: bool) -> Res<IndexReport> {
+    let (sources, known) = {
+        let conn = db_lock(&state)?;
+        let sources = db::list_sources(&conn).map_err(err)?;
+        let known: HashMap<i64, i64> = db::indexed_mtimes(&conn).map_err(err)?.into_iter().collect();
+        (sources, known)
+    };
+
+    let mut report = IndexReport::default();
+    for (id, path, format, title, mtime) in sources {
+        if !force && known.get(&id) == Some(&mtime) {
+            report.skipped += 1;
+            continue;
+        }
+
+        // 需要转换的格式：吃的是 Calibre 的产物，而不是原文件。
+        // 没转过就跳过并说明 —— 这里**不**顺手触发转换：
+        // 那会把「建索引」变成「逐本等 Calibre」，几十本书要等很久，
+        // 而且用户完全不知道慢在哪。
+        let target = if convert::needs_convert(&format) {
+            let cached = convert::cache_file(&state.converted, id, mtime);
+            if cached.is_file() {
+                cached
+            } else {
+                report.failed += 1;
+                report.problems.push(IndexProblem {
+                    title,
+                    reason: "还没转换过：先打开一次这本书，再回来建索引".to_string(),
+                });
+                continue;
+            }
+        } else {
+            PathBuf::from(&path)
+        };
+
+        match extract::from_file(&target) {
+            Ok(text) => {
+                let seg = search::tokenize(&text);
+                let chars = search::char_count(&text);
+                let conn = db_lock(&state)?;
+                db::save_book_text(&conn, id, mtime, chars, &seg).map_err(err)?;
+                report.indexed += 1;
+            }
+            Err(reason) => {
+                report.failed += 1;
+                report.problems.push(IndexProblem { title, reason });
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+fn index_status(state: State<'_, AppState>) -> Res<IndexStatus> {
+    let conn = db_lock(&state)?;
+    let (books, indexed, chars) = db::index_stats(&conn).map_err(err)?;
+    Ok(IndexStatus {
+        books,
+        indexed,
+        chars,
+    })
+}
+
+/// 清空索引。纯产物：删掉只是下次要重建，书和阅读进度都不动。
+#[tauri::command]
+fn clear_index(state: State<'_, AppState>) -> Res<usize> {
+    let conn = db_lock(&state)?;
+    db::clear_book_text(&conn).map_err(err)
+}
+
+/// 全文检索。按书聚合，每本给一段最佳片段。
+///
+/// 查询串在这里才拼成 FTS5 的 MATCH 表达式（见 search::to_match）——
+/// 拼装规则属于后端知识，不该泄漏到前端去。
+#[tauri::command]
+fn search_library(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+) -> Res<Vec<db::SearchHit>> {
+    let Some(match_query) = search::to_match(&query) else {
+        return Ok(Vec::new());
+    };
+    let conn = db_lock(&state)?;
+    let mut hits = db::search_books(&conn, &match_query, limit.unwrap_or(80) as i64).map_err(err)?;
+    // snippet 吐出来的是索引文本（汉语之间插了空格），还原成人读的样子。
+    // 高亮标记原样留着，前端按标记切段渲染。
+    for h in &mut hits {
+        h.fragment = search::untokenize(&h.fragment);
+    }
+    Ok(hits)
+}
+
 #[tauri::command]
 fn list_bookmarks(state: State<'_, AppState>, id: i64) -> Res<Vec<Bookmark>> {
     let conn = db_lock(&state)?;
     db::list_bookmarks(&conn, id).map_err(err)
+}
+
+// ---------- 离线词典 ----------
+
+fn dict_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
+    state.dict.lock().map_err(|_| "词典库忙".to_string())
+}
+
+#[tauri::command]
+fn dict_status(state: State<'_, AppState>) -> Res<dict::DictStatus> {
+    let conn = dict_lock(&state)?;
+    dict::status(&conn).map_err(err)
+}
+
+/// 导入一部词典（stardict2tsv.py 转出来的 TSV）。
+///
+/// 标 `async`：几十万条要逐行解析 + 入库，几百毫秒到几秒 ——
+/// 跑在主线程上界面会僵住。前端 await 期间显示「正在导入…」。
+#[tauri::command(async)]
+fn import_dict(state: State<'_, AppState>, path: String) -> Res<dict::DictReport> {
+    let mut conn = dict_lock(&state)?;
+    dict::import(&mut conn, Path::new(&path))
+}
+
+#[tauri::command]
+fn remove_dict(state: State<'_, AppState>, book: String) -> Res<usize> {
+    let conn = dict_lock(&state)?;
+    dict::remove(&conn, &book).map_err(err)
+}
+
+/// 查词。查不到返回 null（不是错误）——「这个词词典里没有」是正常结果。
+#[tauri::command]
+fn lookup_word(state: State<'_, AppState>, word: String) -> Res<Option<dict::Lookup>> {
+    let conn = dict_lock(&state)?;
+    dict::lookup(&conn, &word).map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DictFile {
+    name: String,
+    path: String,
+    bytes: i64,
+}
+
+/// 扫 `data/dict` 下现成的词典源文件。
+///
+/// 有这一层是因为「让用户自己去文件管理器里翻出一个 tsv」是个很差的体验：
+/// 词典文件是应用自己的一次性数据，放在应用的数据目录里、直接列出来点一下就能用，
+/// 才是它该有的样子。
+#[tauri::command]
+fn list_dict_files(state: State<'_, AppState>) -> Res<Vec<DictFile>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(&state.dict_dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(out),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().map(|e| e.eq_ignore_ascii_case("tsv")) != Some(true) {
+            continue;
+        }
+        let bytes = entry.metadata().map(|m| m.len() as i64).unwrap_or(0);
+        out.push(DictFile {
+            name: path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("词典")
+                .to_string(),
+            path: path.to_string_lossy().into_owned(),
+            bytes,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 #[tauri::command]
@@ -420,10 +695,15 @@ pub fn run() {
             }
 
             let conn = db::open(&dir.join("library.db"))?;
+            let dict_conn = dict::open(&dir.join("dict.db"))?;
+            let dict_dir = dir.join("dict");
+            std::fs::create_dir_all(&dict_dir)?;
             app.manage(AppState {
                 db: Mutex::new(conn),
                 covers,
                 converted,
+                dict: Mutex::new(dict_conn),
+                dict_dir,
             });
             Ok(())
         })
@@ -435,6 +715,8 @@ pub fn run() {
             remove_scan_dir,
             rescan_all,
             remove_book,
+            missing_books,
+            clean_missing_books,
             read_book_bytes,
             read_book_text,
             get_cover,
@@ -447,6 +729,15 @@ pub fn run() {
             delete_bookmark,
             get_settings,
             set_setting,
+            build_index,
+            index_status,
+            clear_index,
+            search_library,
+            dict_status,
+            import_dict,
+            remove_dict,
+            lookup_word,
+            list_dict_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ComponentType, CSSProperties } from 'react'
-import type { Book, Bookmark } from '../api'
+import type { Book, Bookmark, LookupEntry } from '../api'
 import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { usePrefs } from '../prefs'
@@ -10,7 +10,7 @@ import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
-import type { ReaderApi, ReaderProps, TocItem } from '../readers/types'
+import type { ReaderApi, ReaderProps, SelectionPayload, TocItem } from '../readers/types'
 import TypeControls from '../components/TypeControls'
 import TitleBar from '../components/TitleBar'
 
@@ -129,6 +129,19 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const hideTimer = useRef<number | null>(null)
   const flipTimer = useRef<number | null>(null)
   const flipping = useRef(false)
+  /** 划词查询的去抖计时器 */
+  const dictTimer = useRef<number | null>(null)
+  /** 最近一次划词的时刻。翻页热区用它避开「拖选顺手翻页」 */
+  const lastSelectAt = useRef(0)
+  /** 划词释义卡。null = 不显示 */
+  const [dictCard, setDictCard] = useState<{
+    /** 用户选中的词（原样，含大小写） */
+    word: string
+    /** 每部词典一条（后端已排好序：中文释义在前） */
+    entries: LookupEntry[] | null
+    rect: SelectionPayload['rect']
+    pending: boolean
+  } | null>(null)
 
   useEffect(() => {
     api
@@ -246,6 +259,42 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
   const handleToc = useCallback((items: TocItem[]) => setToc(items), [])
 
+  /**
+   * 划词查询。
+   *
+   * 两道闸门都是为了「别在用户还没选完时就乱查」：
+   *   ① 去抖 120ms —— 拖选过程中 mouseup 可能触发多次
+   *   ② 超过 40 字不查 —— 整段话不在词典的语义里，查了只会是一串前缀匹配，
+   *      徒增噪音；真要看长句该用全文搜索
+   *
+   * 选区清空（点击别处）时把卡片收掉，不留一个悬空的框。
+   */
+  const handleSelect = useCallback((payload: SelectionPayload) => {
+    if (dictTimer.current) window.clearTimeout(dictTimer.current)
+    const picked = payload.text.slice(0, 40)
+    if (!picked) {
+      setDictCard(null)
+      return
+    }
+    setDictCard({ word: picked, entries: null, rect: payload.rect, pending: true })
+    lastSelectAt.current = Date.now()
+    dictTimer.current = window.setTimeout(() => {
+      api
+        .lookupWord(picked)
+        .then((res) => {
+          // 只认「还是这个词」的那次结果：慢一点的请求不该覆盖后来选中的词
+          setDictCard((cur) =>
+            cur?.word === picked ? { ...cur, entries: res?.entries ?? [], pending: false } : cur,
+          )
+        })
+        .catch(() => {
+          setDictCard((cur) =>
+            cur?.word === picked ? { ...cur, entries: [], pending: false } : cur,
+          )
+        })
+    }, 120)
+  }, [])
+
   const close = useCallback(() => {
     flush()
     onClose()
@@ -274,6 +323,13 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     (dir: FlipDir) => {
       if (!nav) return
       const go = () => (dir === 'next' ? nav.next() : nav.prev())
+
+      // 划词时不要顺手翻页：从左边缘起手拖选，mousedown/mouseup 都落在热区上，
+      // 浏览器照样会补一个 click 出来。而此刻用户要的是查词，不是翻页。
+      //
+      // 判据用「刚才有没有划过词」而不是 window.getSelection()：选区在书页的
+      // iframe 里，宿主文档的 getSelection() 永远是空的，读它等于没判断。
+      if (Date.now() - lastSelectAt.current < 600) return
 
       // 滚动模式没有「页」可翻；动画开关关掉时直接跳页
       if (prefs.readerMode !== 'paginated' || !prefs.pageAnim) {
@@ -313,6 +369,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     () => () => {
       if (hideTimer.current) window.clearTimeout(hideTimer.current)
       if (flipTimer.current) window.clearTimeout(flipTimer.current)
+      if (dictTimer.current) window.clearTimeout(dictTimer.current)
     },
     [],
   )
@@ -433,6 +490,12 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const ready = prep.state === 'ready'
   // 转换期间纸张里是空的：热区点不出东西，指引带也教不了什么，一起收起来
   const showTapZones = prefs.readerMode === 'paginated' && ready
+  /**
+   * 释义卡贴在选区上方；但如果选区本来就靠顶（< 200px），压上去会顶出屏幕，
+   * 那就翻到选区下面去。卡片是 fixed 定位，所以这里直接算视口坐标。
+   */
+  const dictRect = dictCard?.rect ?? null
+  const dictBelow = !!dictRect && dictRect.top < 200
   const title = book.author ? `${book.title} · ${book.author}` : book.title
   // 抽屉开着时标题栏必须常驻，否则一移开鼠标就没法关掉它
   const chromeOn = chrome || drawer !== null
@@ -484,6 +547,21 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
               {prefs.spread ? '双页' : '单页'}
             </button>
+            {/* 一眼看出「现在用的是谁的排版」，所以按钮上写的是**当前生效**的那一方，
+                与旁边的「双页/单页」同一个套路。精排过的书（诗集、图文、有版式设计的）
+                想还原作者意图就切「原书排版」；扫出来的粗糙 EPUB 留着「我的排版」。 */}
+            <button
+              className="tb-btn"
+              data-on={prefs.bookStyle}
+              title={
+                prefs.bookStyle
+                  ? '现在用电子书自带的字号/行距/字体，点一下换回你自己调的'
+                  : '现在用你调的字号/行距/字体，点一下换回电子书自带的'
+              }
+              onClick={() => update({ bookStyle: !prefs.bookStyle })}
+            >
+              {prefs.bookStyle ? '原书排版' : '我的排版'}
+            </button>
             <button
               className="tb-btn"
               data-on={drawer === 'settings'}
@@ -529,6 +607,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                   onProgress={handleProgress}
                   onReady={setNav}
                   onToc={handleToc}
+                  onSelect={handleSelect}
                 />
               ) : prep.state === 'converting' ? (
                 <div className="reader-prep">
@@ -571,6 +650,65 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             )}
           </div>
         </div>
+
+        {/* 划词释义卡。fixed 定位：它跟的是选区在**视口**里的位置，
+            而不是纸张里的位置（纸张会随窗口尺寸变化） */}
+        {dictCard && (
+          <div
+            className="dict-card"
+            data-below={dictBelow ? 'true' : 'false'}
+            style={
+              dictRect
+                ? {
+                    // 水平居中于选区，并夹在视口内，免得靠边的词把卡片推出去
+                    left: `${Math.min(
+                      Math.max(dictRect.left + dictRect.width / 2, 180),
+                      window.innerWidth - 180,
+                    )}px`,
+                    top: `${dictBelow ? dictRect.top + dictRect.height + 10 : dictRect.top - 10}px`,
+                  }
+                : undefined
+            }
+          >
+            <div className="dict-head">
+              <span className="dict-word">{dictCard.word}</span>
+              <button
+                className="dict-close"
+                onClick={() => setDictCard(null)}
+                aria-label="关闭"
+              >
+                ×
+              </button>
+            </div>
+            {dictCard.pending ? (
+              <p className="dict-note">查询中…</p>
+            ) : !dictCard.entries?.length ? (
+              <p className="dict-note">
+                词典里没有「{dictCard.word}」。没装词典的话，去设置 →「离线词典」导入一部。
+              </p>
+            ) : (
+              // 一部词典一块，**全部列出来**：装了英汉 + 汉英 + 现代汉语词典时，
+              // 只看得到其中一部就等于让 SQLite 的返回顺序替用户挑了词典。
+              // 顺序由后端定：有中文释义的（拼音 + 注释）排最上面。
+              dictCard.entries.map((hit) => (
+                <div className="dict-block" key={hit.book}>
+                  <div className="dict-block-head">
+                    {hit.entry !== dictCard.word && <span className="dict-lex">{hit.entry}</span>}
+                    {hit.phonetic && <span className="dict-phon">{hit.phonetic}</span>}
+                    <span className="dict-book">{hit.book}</span>
+                  </div>
+                  {/* 命中的是变体就如实说 —— 不然用户会以为 running 的解释本来就长这样 */}
+                  {hit.approximated && (
+                    <p className="dict-note">
+                      这是 <b>{hit.entry}</b> 的解释（你选的是 {dictCard.word}）
+                    </p>
+                  )}
+                  <pre className="dict-body">{hit.body}</pre>
+                </div>
+              ))
+            )}
+          </div>
+        )}
 
         {/* 翻页热区：铺在纸张两侧的空白带里，宽度就是那条空白，所以不压字 */}
         {showTapZones && (

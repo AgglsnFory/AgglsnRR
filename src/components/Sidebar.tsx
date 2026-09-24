@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 
-export type Tab = 'library' | 'recent' | 'settings'
+export type Tab = 'library' | 'recent' | 'search' | 'settings'
 
 interface Props {
   tab: Tab
@@ -38,9 +38,17 @@ const IconSliders = () => (
   </svg>
 )
 
+const IconSearch = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <circle cx="7.1" cy="7.1" r="4.3" />
+    <path d="M10.4 10.4l3.1 3.1" />
+  </svg>
+)
+
 const READ_ITEMS: { key: Tab; label: string; icon: FC }[] = [
   { key: 'library', label: '书库', icon: IconShelf },
   { key: 'recent', label: '最近在读', icon: IconReading },
+  { key: 'search', label: '全文搜索', icon: IconSearch },
 ]
 
 export default function Sidebar({
