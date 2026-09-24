@@ -12,6 +12,8 @@ export interface Book {
   locator: string | null
   addedAt: number
   lastOpenedAt: number | null
+  /** 标签名，按名字排序。筛选与书卡显示都用它 */
+  tags: string[]
 }
 
 export interface Bookmark {
@@ -176,6 +178,102 @@ export interface ConverterStatus {
   download: string
 }
 
+// ---- 标签 ----
+
+export interface Tag {
+  id: number
+  name: string
+  /** 挂在这个标签下的书数 */
+  count: number
+}
+
+// ---- 阅读统计 ----
+
+export interface DayStat {
+  /** 本地日期，`YYYY-MM-DD` */
+  day: string
+  seconds: number
+}
+
+export interface BookStat {
+  id: number
+  title: string
+  format: string
+  seconds: number
+  percent: number
+}
+
+export interface FormatStat {
+  format: string
+  count: number
+}
+
+export interface ReadingStats {
+  totalSeconds: number
+  todaySeconds: number
+  /** 近 7 天（含今天） */
+  weekSeconds: number
+  /** 本自然月 */
+  monthSeconds: number
+  streakDays: number
+  /** 近 N 天逐日时长，**已补零**且以今天结尾 */
+  daily: DayStat[]
+  topBooks: BookStat[]
+  totalBooks: number
+  readingBooks: number
+  finishedBooks: number
+  indexedBooks: number
+  indexedChars: number
+  formats: FormatStat[]
+  annotationCount: number
+}
+
+// ---- 批注（高亮 + 笔记）----
+
+/**
+ * 一条批注 = 一次标注。有没有高亮看 `color`，有没有想法看 `note`，
+ * 两列都可以空。所以「只高亮」「只记一笔」「高亮 + 想法」是同一个类型。
+ *
+ * 一条「高亮 + 想法」的记录在「高亮」和「笔记」两个筛选里**都会出现** ——
+ * 这是刻意的：`counts.highlights + counts.notes` 不等于 `counts.total`。
+ */
+export interface Annotation {
+  id: number
+  bookId: number
+  bookTitle: string
+  bookFormat: string
+  /**
+   * foliate 的 range CFI，指向「第几段第几个字」而不是页码 ——
+   * 换字号、改窗口宽度后仍然落回同一句话。
+   */
+  locator: string
+  /** 划中的原文。不带原文的独立笔记是空串 */
+  excerpt: string
+  note: string | null
+  color: string | null
+  chapter: string | null
+  percent: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface NewAnnotation {
+  bookId: number
+  locator: string
+  excerpt: string
+  note?: string | null
+  color?: string | null
+  chapter?: string | null
+  percent: number
+}
+
+export interface AnnotationCounts {
+  total: number
+  highlights: number
+  notes: number
+  books: number
+}
+
 export const api = {
   listBooks: () => invoke<Book[]>('list_books'),
   openBook: (id: number) => invoke<Book>('open_book', { id }),
@@ -226,6 +324,42 @@ export const api = {
   lookupWord: (word: string) => invoke<Lookup | null>('lookup_word', { word }),
   /** 扫 data/dict 下现成的 TSV，设置页列出来一键导入 */
   listDictFiles: () => invoke<DictFile[]>('list_dict_files'),
+
+  // ---- 标签 ----
+  listTags: () => invoke<Tag[]>('list_tags'),
+  /** 同名标签会被复用（后端幂等），不报错 */
+  createTag: (name: string) => invoke<Tag>('create_tag', { name }),
+  renameTag: (id: number, name: string) => invoke<Tag[]>('rename_tag', { id, name }),
+  deleteTag: (id: number) => invoke<Tag[]>('delete_tag', { id }),
+  /** `tags` 就是这本书最终的标签集合（整体替换，不是增量） */
+  setBookTags: (bookId: number, tags: string[]) =>
+    invoke<Tag[]>('set_book_tags', { bookId, tags }),
+
+  // ---- 阅读统计 ----
+  /**
+   * 上报一次阅读。`seconds` 是**有效**时长（前端只累加用户真在动的时间），
+   * 后端不裁空闲 —— 它看不到用户有没有在动。少于 5 秒会被后端丢掉。
+   */
+  addReadingSession: (session: {
+    bookId: number
+    startedAt: number
+    seconds: number
+    fromPercent: number
+    toPercent: number
+  }) => invoke<void>('add_reading_session', session),
+  readingStats: (days = 14) => invoke<ReadingStats>('reading_stats', { days }),
+
+  // ---- 批注（高亮 + 笔记）----
+  /** 不传 `bookId` 就是全库的 —— 主页那个列表页要的正是全库。 */
+  listAnnotations: (bookId?: number) =>
+    invoke<Annotation[]>('list_annotations', { bookId: bookId ?? null }),
+  annotationCounts: () => invoke<AnnotationCounts>('annotation_counts'),
+  addAnnotation: (item: NewAnnotation) => invoke<Annotation>('add_annotation', { item }),
+  setAnnotationNote: (id: number, note: string | null) =>
+    invoke<void>('set_annotation_note', { id, note }),
+  setAnnotationColor: (id: number, color: string | null) =>
+    invoke<void>('set_annotation_color', { id, color }),
+  deleteAnnotation: (id: number) => invoke<void>('delete_annotation', { id }),
 }
 
 export function humanSize(bytes: number): string {

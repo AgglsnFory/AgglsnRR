@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Overlayer } from 'foliate-js/overlayer.js'
 import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
-import type { ReaderProps, TocItem } from './types'
+import type { PaintItem, ReaderProps, SelectionAnchor, TocItem } from './types'
 
 /**
  * foliate 引擎的阅读器。不只是 EPUB —— foliate 自己就带 MOBI/KF8/FB2/CBZ 解析，
@@ -49,6 +50,7 @@ export default function FoliateReader({
   onReady,
   onToc,
   onSelect,
+  onAnnotationClick,
 }: ReaderProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<any>(null)
@@ -60,13 +62,83 @@ export default function FoliateReader({
   prefsRef.current = prefs
   const frameRef = useRef(frame)
   frameRef.current = frame
-  const cbRef = useRef({ onProgress, onReady, onToc, onSelect })
-  cbRef.current = { onProgress, onReady, onToc, onSelect }
+  const cbRef = useRef({ onProgress, onReady, onToc, onSelect, onAnnotationClick })
+  cbRef.current = { onProgress, onReady, onToc, onSelect, onAnnotationClick }
 
   /** 已经挂过转发器的书页 document（每翻一章就换一份，靠 load 事件续挂） */
   const hookedDocs = useRef(new WeakSet<Document>())
   /** 已经挂过划词监听的书页 document */
   const hookedSel = useRef(new WeakSet<Document>())
+
+  /** 当前要画在书上的批注。换章之后要重放，所以得留着 */
+  const paintItems = useRef<PaintItem[]>([])
+  /** 最近一次 relocate 给出的章节名与全书位置 —— 划词存批注时要用 */
+  const where = useRef<{ chapter: string | null; percent: number }>({ chapter: null, percent: 0 })
+
+  /**
+   * 把批注重画一遍。
+   *
+   * ⚠️ **必须挂在 `create-overlay` 事件上，不能挂 `load`。**
+   * overlayer 的生命周期比它看起来绕（paginator.js:1010-1030）：
+   *   ① `await view.load(...)` 完成时才 dispatch `create-overlayer`；
+   *   ② view.js 的处理器里创建 overlayer，并**在 attach 之前**就 emit 了
+   *      `create-overlay`；
+   *   ③ 之后才 `attach` → 新 view 挂上 overlayer → 再 `this.#view = view`。
+   * `getContents()` 读的是 `#view`（paginator.js:1126），所以在 ① 和 ② 的同步
+   * 阶段它看到的还是**旧 view** —— 那时调 addAnnotation 什么也画不上。
+   *
+   * 这套之所以仍然能工作，是因为 `addAnnotation` 是 async 且第一句就
+   * `await resolveNavigation(...)`：即使传进去的是普通值，`await` 也会把后续
+   * 甩进微任务，而微任务要等当前同步块（含 ③）跑完才执行 —— 于是它去找 overlayer
+   * 的时候，新 view 刚好已经挂好了。**这是个很脆的巧合**，所以这里贴事件贴得很死：
+   * `load` 太早（连 overlayer 都还没建），再往后又没有别的事件了。
+   */
+  const repaint = useCallback(() => {
+    const view = viewRef.current
+    if (!view) return
+    for (const item of paintItems.current) {
+      // 逐条 catch：一条坏 CFI（书换过版本、CFI 是老格式）不该让整批都画不出来
+      void Promise.resolve()
+        .then(() => view.addAnnotation({ value: item.locator, color: item.color, id: item.id }))
+        .catch(() => {})
+    }
+  }, [])
+
+  const paintAnnotations = useCallback(
+    (items: PaintItem[]) => {
+      paintItems.current = items
+      repaint()
+    },
+    [repaint],
+  )
+
+  /**
+   * 当前选区能不能变成一个可存的定位。
+   *
+   * 宿主文档的 `getSelection()` 永远是空的（选区在 iframe 里），所以必须问
+   * foliate 要它的 contents。`c.index` 是 spine 序号，`getCFI(index, range)`
+   * 拼出 range 级 CFI —— 这两样只有 foliate 给得出来，PDF / TXT 引擎没有。
+   */
+  const selectionAnchor = useCallback((): SelectionAnchor | null => {
+    const view = viewRef.current
+    if (!view) return null
+    for (const content of view.renderer?.getContents?.() ?? []) {
+      const doc = content.doc as Document | undefined
+      const sel = doc?.getSelection?.()
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) continue
+      try {
+        return {
+          locator: view.getCFI(content.index, sel.getRangeAt(0)),
+          chapter: where.current.chapter,
+          percent: where.current.percent,
+        }
+      } catch {
+        // CFI 拼不出来（选区跨了不该跨的边界）就当没有 —— 高亮入口会收起
+        return null
+      }
+    }
+    return null
+  }, [])
 
   /**
    * 把书页 iframe 里的按键转回宿主。
@@ -167,7 +239,32 @@ export default function FoliateReader({
 
         view.addEventListener('relocate', (e: any) => {
           const detail = e.detail ?? {}
+          // 章节名与位置留给划词用：存批注时要记「这句话在哪一章、全书第几成」，
+          // 而那一刻只有选区、没有 relocate 事件，所以顺手缓存下来。
+          where.current = {
+            chapter: detail.tocItem?.label ?? null,
+            percent: Number(detail.fraction) || 0,
+          }
           cbRef.current.onProgress(cfiOf(detail), Number(detail.fraction) || 0)
+        })
+
+        // 高亮怎么画由我们定 —— foliate 只提供一个 draw(func) 的口子，
+        // 它自己不认识「高亮」是什么。颜色随 annotation 一路带到这里。
+        view.addEventListener('draw-annotation', (e: any) => {
+          const { draw, annotation } = e.detail ?? {}
+          if (!annotation?.color) return
+          draw(Overlayer.highlight, { color: annotation.color, padding: 2 })
+        })
+
+        // 换了一章 = 换了一张全新的 overlayer，之前画的东西跟着旧页一起没了。
+        // 必须在这里重放（为什么不能用 load，见上面 repaint 那段）。
+        view.addEventListener('create-overlay', () => repaint())
+
+        // 点在已有高亮上：foliate 做了 hitTest，把命中的 value（就是我们存的 CFI）
+        // 抛回来，宿主据此弹出「改想法 / 换色 / 删除」的气泡。
+        view.addEventListener('show-annotation', (e: any) => {
+          const value = e.detail?.value
+          if (typeof value === 'string' && value) cbRef.current.onAnnotationClick?.(value)
         })
 
         await view.open(file)
@@ -219,6 +316,14 @@ export default function FoliateReader({
             const doc = view?.renderer?.getContents?.()?.[0]?.doc as Document | undefined
             return (doc?.defaultView?.frameElement ?? null) as HTMLIFrameElement | null
           },
+          selectionAnchor,
+          paintAnnotations,
+          // 选区在书页 iframe 里，宿主文档的 getSelection() 清不掉它
+          clearSelection: () => {
+            for (const content of view?.renderer?.getContents?.() ?? []) {
+              ;(content.doc as Document | undefined)?.getSelection?.()?.removeAllRanges()
+            }
+          },
         })
         setReady(true)
       } catch (e) {
@@ -236,7 +341,7 @@ export default function FoliateReader({
       host.innerHTML = ''
       viewRef.current = null
     }
-  }, [book.id, book.title, applyTypography, hookKeys, hookSelection])
+  }, [book.id, book.title, applyTypography, hookKeys, hookSelection, repaint, selectionAnchor, paintAnnotations])
 
   useEffect(() => {
     if (ready) applyTypography()

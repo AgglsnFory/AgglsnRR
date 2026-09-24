@@ -431,6 +431,18 @@ export function readerColorVars(
     // 那是中缝在发光，物理上讲不通（见 spineTone）。
     '--spine-ink': spineTone(paper, 0.93),
     '--spine-line': spineTone(paper, 0.9),
+    // 高亮块的透明度与混合模式。
+    //
+    // 这两个变量由 foliate 的 Overlayer 现读（overlayer.js:184-185，随 SVG 的
+    // 内联 style 走 var(...)），而那个 SVG 是 `createSVGElement` 用**宿主**的
+    // document 建的、挂在 paginator 的 shadow root 里 —— 所以变量必须落在宿主
+    // 这边（styles.css 的 :root），注进书页 iframe 是没用的。
+    //
+    // 混合模式必须跟着纸的明暗翻面：
+    //   浅纸配 multiply  → 像荧光笔压在纸上，字仍然清楚（normal 会让整块发灰蒙住字）
+    //   深纸配 screen    → multiply 在深色上会压成一块墨，字反而看不见了
+    '--overlayer-highlight-opacity': isDarkPaper(paper) ? '0.3' : '0.42',
+    '--overlayer-highlight-blend-mode': isDarkPaper(paper) ? 'screen' : 'multiply',
   }
   if (accent) {
     const a = normHex(accent)

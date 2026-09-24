@@ -1,5 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
 import type {
   ConverterStatus,
   DictFile,
@@ -7,8 +8,10 @@ import type {
   IndexReport,
   IndexStatus,
   MissingBook,
+  Tag,
 } from '../api'
 import { api, humanSize } from '../api'
+import { tagHue } from './TagBar'
 import TypeControls from './TypeControls'
 
 interface Props {
@@ -190,6 +193,58 @@ export default function SettingsPanel({
     }
   }
 
+  /**
+   * 标签管理。
+   *
+   * 改名与删除**刻意不放在书架的书卡面板里**：这两个操作会波及所有挂着这个标签的书，
+   * 而书卡面板是「给这一本分类」的上下文 —— 在那儿做全局改动太容易误触。
+   * 低频、影响面大 → 挪到设置页，离顺手点的地方远一点。
+   */
+  const [tags, setTags] = useState<Tag[]>([])
+  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null)
+  /** 正等着二次确认的那个标签 id。删除会波及 N 本书的归类，值得多问一句 */
+  const [dropping, setDropping] = useState<number | null>(null)
+  const [tagBusy, setTagBusy] = useState(false)
+
+  useEffect(() => {
+    api
+      .listTags()
+      .then(setTags)
+      .catch(() => {})
+  }, [])
+
+  const commitRename = async () => {
+    if (!renaming) return
+    const name = renaming.name.trim()
+    // 改成空名等于删掉，但走的是两条完全不同的路 —— 挡住，别让用户以为改成空就是删
+    if (!name) return
+    setTagBusy(true)
+    try {
+      setTags(await api.renameTag(renaming.id, name))
+      setRenaming(null)
+      // 新名字要出现在书卡和标签栏上，书架那边得重读一遍
+      onBooksChanged()
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTagBusy(false)
+    }
+  }
+
+  const dropTag = async (tag: Tag) => {
+    setTagBusy(true)
+    try {
+      setTags(await api.deleteTag(tag.id))
+      setDropping(null)
+      onBooksChanged()
+      onNotify(`已删掉「${tag.name}」，${tag.count} 本书的归类也一并取消`)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTagBusy(false)
+    }
+  }
+
   return (
     <div className="settings">
       <div className="group">
@@ -282,6 +337,93 @@ export default function SettingsPanel({
               </button>
             </div>
           </>
+        )}
+      </div>
+
+      <div className="group">
+        <div className="group-head">标签</div>
+        <p className="group-desc">
+          标签是给书分类用的，只存在书库索引里。
+          <b>改名和删除都不碰硬盘上的文件，也不删书</b>
+          —— 删掉一个标签只是把书上的这个归类取消掉，书本身、书签、进度、笔记全都在。
+          给书打标签在书架上：点书卡右下角那个标签图标。
+        </p>
+        {tags.length === 0 ? (
+          <div className="dir-row">
+            <span className="dir-path">还没有任何标签。在书卡上打一个，它就会出现在这里。</span>
+          </div>
+        ) : (
+          <div className="tag-admin">
+            {tags.map((tag) => (
+              <div className="tag-admin-row" key={tag.id}>
+                <span
+                  className="tag-dot"
+                  style={{ '--tag-h': tagHue(tag.name) } as CSSProperties}
+                  aria-hidden
+                />
+                {renaming?.id === tag.id ? (
+                  <>
+                    <input
+                      className="tag-admin-input"
+                      autoFocus
+                      maxLength={24}
+                      value={renaming.name}
+                      onChange={(e) => setRenaming({ id: tag.id, name: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void commitRename()
+                        }
+                        if (e.key === 'Escape') setRenaming(null)
+                      }}
+                    />
+                    <button
+                      className="btn"
+                      onClick={() => void commitRename()}
+                      disabled={tagBusy || !renaming.name.trim()}
+                    >
+                      保存
+                    </button>
+                    <button className="btn" onClick={() => setRenaming(null)}>
+                      取消
+                    </button>
+                  </>
+                ) : dropping === tag.id ? (
+                  <>
+                    {/* 把后果写全：「删掉标签」听起来像是只少一个词，
+                        实际上是 N 本书的归类一起没了。数字摆在眼前才选得明白。 */}
+                    <span className="tag-admin-name tag-admin-warn">
+                      {`删掉「${tag.name}」？这 ${tag.count} 本书会失去这个归类`}
+                    </span>
+                    <button
+                      className="btn btn-danger"
+                      onClick={() => void dropTag(tag)}
+                      disabled={tagBusy}
+                    >
+                      确认删除
+                    </button>
+                    <button className="btn" onClick={() => setDropping(null)}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="tag-admin-name">{tag.name}</span>
+                    <span className="tag-count">{tag.count} 本</span>
+                    <button
+                      className="btn"
+                      onClick={() => setRenaming({ id: tag.id, name: tag.name })}
+                    >
+                      改名
+                    </button>
+                    <button className="btn" onClick={() => setDropping(tag.id)}>
+                      删除
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
         )}
       </div>
 

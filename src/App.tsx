@@ -1,21 +1,35 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { Book } from './api'
+import type { Book, Tag } from './api'
 import { api, isReadable } from './api'
 import BookGrid from './components/BookGrid'
 import SettingsPanel from './components/SettingsPanel'
 import Sidebar from './components/Sidebar'
 import type { Tab } from './components/Sidebar'
+import TagBar from './components/TagBar'
+import TagPicker from './components/TagPicker'
 import TitleBar from './components/TitleBar'
 import { readerColorVars } from './palette'
 import { readerColors, usePrefs, useResolvedTheme } from './prefs'
+import AnnotationsView from './views/AnnotationsView'
 import ReaderView from './views/ReaderView'
 import SearchView from './views/SearchView'
+import StatsView from './views/StatsView'
 
 /** 自定义配色要覆盖的那几个变量（取值无关，只为拿到键名）。
  * 必须把 accent 也传进去，否则 `--reader-accent` 不在清理名单里，
  * 从自定义切回内置主题时会残留上一个纸色的强调色。 */
 const READER_VAR_KEYS = Object.keys(readerColorVars('#ffffff', '#000000', '#000000'))
+
+/** 顶栏中间那行字。六个页签一一对应，写成表比套四层三元好读，加页签也不容易漏。 */
+const TAB_TITLE: Record<Tab, string> = {
+  library: '书库',
+  recent: '最近在读',
+  search: '全文搜索',
+  notes: '笔记与高亮',
+  stats: '阅读统计',
+  settings: '设置',
+}
 
 export default function App() {
   const { prefs } = usePrefs()
@@ -23,12 +37,19 @@ export default function App() {
 
   const [books, setBooks] = useState<Book[]>([])
   const [dirs, setDirs] = useState<string[]>([])
+  const [tags, setTags] = useState<Tag[]>([])
+  /** 高亮 + 笔记的**记录**条数（侧栏角标）。一条「高亮 + 想法」只算一条 */
+  const [noteCount, setNoteCount] = useState(0)
   const [tab, setTab] = useState<Tab>('library')
   const [reading, setReading] = useState<Book | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [bootError, setBootError] = useState<string | null>(null)
+  /** 书库按标签筛。null = 不筛 */
+  const [tagFilter, setTagFilter] = useState<string | null>(null)
+  /** 正在改标签的那本书。null = 面板关着 */
+  const [editingTags, setEditingTags] = useState<Book | null>(null)
 
   /**
    * 自定义配色：阅读区那几个变量以内联 CSS 变量写在 <html> 上。
@@ -64,10 +85,24 @@ export default function App() {
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 2800)
   }, [])
 
+  /**
+   * 一次把书库、扫描目录、标签表、批注计数都拿回来。
+   *
+   * 合在一起是因为它们**总是一起变**：读完一本书回来，进度变了、批注数变了、
+   * 标签计数也可能变了。分四次各刷各的，就会出现「侧栏角标是新的、书架还是旧的」
+   * 这种半新半旧的中间态。
+   */
   const refresh = useCallback(async () => {
-    const [list, scanDirs] = await Promise.all([api.listBooks(), api.listScanDirs()])
+    const [list, scanDirs, tagList, counts] = await Promise.all([
+      api.listBooks(),
+      api.listScanDirs(),
+      api.listTags(),
+      api.annotationCounts(),
+    ])
     setBooks(list)
     setDirs(scanDirs)
+    setTags(tagList)
+    setNoteCount(counts.total)
   }, [])
 
   useEffect(() => {
@@ -113,33 +148,62 @@ export default function App() {
     notify('已从书库移除，原文件未动')
   }
 
-  const openBook = async (book: Book) => {
+  /**
+   * 打开一本书。
+   *
+   * `locator` 是**从笔记列表跳回来**用的：覆盖掉书自己记住的进度位置。
+   * 只覆盖内存里这一份 `book`，不动库里的进度 —— 跳过去看一眼就关掉的话，
+   * 「继续阅读」不该被这次查看带偏。
+   *
+   * ⚠️ 但阅读器内部的进度保存仍会照常写入（它是按「你翻到哪儿」记的，
+   * 而不是按「你怎么进来的」）。点一条笔记跳过去、又往后读了，位置自然该往后走。
+   */
+  const openBook = async (book: Book, locator?: string) => {
     if (!isReadable(book.format)) {
       notify(`${book.format.toUpperCase()} 还没接入阅读引擎，暂时打不开`)
       return
     }
     try {
-      setReading(await api.openBook(book.id))
+      const opened = await api.openBook(book.id)
+      setReading(locator ? { ...opened, locator } : opened)
     } catch (e) {
       notify(e instanceof Error ? e.message : String(e))
     }
   }
 
+  /**
+   * 笔记列表 / 统计页只给 id，这里换回 Book。
+   * 换不回来通常意味着那本书已经从书库移除（批注跟着 CASCADE 没了），
+   * 而列表还留着上一次的快照 —— 说一声比默默什么都不发生好。
+   */
+  const openById = (bookId: number, locator?: string) => {
+    const book = books.find((b) => b.id === bookId)
+    if (!book) {
+      notify('这本书已经不在书库里了')
+      return
+    }
+    void openBook(book, locator)
+  }
+
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase()
+    // 标签筛选**只在「书库」页生效**：它只在那一页有入口，
+    // 若在别的页签还偷偷筛着，「最近在读」就会莫名少几本而用户找不到原因。
+    const tagged =
+      tagFilter && tab === 'library' ? books.filter((b) => b.tags.includes(tagFilter)) : books
     const base =
       tab === 'recent'
-        ? books
+        ? tagged
             .filter((b) => b.lastOpenedAt)
             .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))
-        : books
+        : tagged
     if (!keyword) return base
     return base.filter(
       (b) =>
         b.title.toLowerCase().includes(keyword) ||
         (b.author ?? '').toLowerCase().includes(keyword),
     )
-  }, [books, tab, query])
+  }, [books, tab, query, tagFilter])
 
   // 阅读态：窗口只由阅读器自己接管，标题栏由 ReaderView 提供
   if (reading) {
@@ -149,6 +213,8 @@ export default function App() {
           book={reading}
           onClose={() => {
             setReading(null)
+            // 读的时候可能加了高亮 / 笔记，也可能攒了阅读时长 ——
+            // 回来顺手把角标同步一下，免得刚写的笔记在侧栏上还看不见
             void refresh()
           }}
           onNotify={notify}
@@ -162,15 +228,7 @@ export default function App() {
     <div className="shell">
       <TitleBar
         surface="chrome"
-        center={
-          tab === 'settings'
-            ? '设置'
-            : tab === 'search'
-              ? '全文搜索'
-              : tab === 'recent'
-                ? '最近在读'
-                : '书库'
-        }
+        center={TAB_TITLE[tab]}
         left={
           <>
             <span className="rail-mark" aria-hidden />
@@ -186,6 +244,7 @@ export default function App() {
           libraryCount={books.length}
           recentCount={books.filter((b) => b.lastOpenedAt).length}
           pendingCount={books.filter((b) => !isReadable(b.format)).length}
+          noteCount={noteCount}
           busy={busy}
           onAddDir={addDir}
         />
@@ -210,6 +269,18 @@ export default function App() {
               onNotify={notify}
               onGoSettings={() => setTab('settings')}
             />
+          ) : tab === 'notes' ? (
+            <div className="scroll">
+              <AnnotationsView
+                onOpen={openById}
+                onNotify={notify}
+                onChanged={() => void refresh()}
+              />
+            </div>
+          ) : tab === 'stats' ? (
+            <div className="scroll">
+              <StatsView onOpenBook={openById} onGoNotes={() => setTab('notes')} />
+            </div>
           ) : (
             <>
               <div className="topbar">
@@ -223,6 +294,13 @@ export default function App() {
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
+
+              {/* 标签栏只挂在书库页。一条标签都没有时 TagBar 自己会 return null，
+                  所以这里不用再加一层判断 */}
+              {tab === 'library' && (
+                <TagBar tags={tags} active={tagFilter} onPick={setTagFilter} />
+              )}
+
               <div className="scroll">
                 {bootError ? (
                   <div className="empty">
@@ -243,19 +321,61 @@ export default function App() {
                   </div>
                 ) : visible.length === 0 ? (
                   <div className="empty">
-                    <h2>{tab === 'recent' ? '还没有在读的书' : '没有匹配的书'}</h2>
+                    <h2>
+                      {tagFilter
+                        ? `「${tagFilter}」下还没有书`
+                        : tab === 'recent'
+                          ? '还没有在读的书'
+                          : '没有匹配的书'}
+                    </h2>
                     <p>
-                      {tab === 'recent' ? '打开任意一本，它就会出现在这里。' : '换个关键词试试。'}
+                      {tagFilter ? (
+                        <>
+                          点书卡右下角的标签按钮，把书归到这个标签下。
+                          <br />
+                          也可以直接切回「全部」。
+                        </>
+                      ) : tab === 'recent' ? (
+                        '打开任意一本，它就会出现在这里。'
+                      ) : (
+                        '换个关键词试试。'
+                      )}
                     </p>
+                    {tagFilter && (
+                      <button className="btn" onClick={() => setTagFilter(null)}>
+                        显示全部
+                      </button>
+                    )}
                   </div>
                 ) : (
-                  <BookGrid books={visible} onOpen={openBook} onRemove={removeBook} />
+                  <BookGrid
+                    books={visible}
+                    onOpen={openBook}
+                    onRemove={removeBook}
+                    onEditTags={setEditingTags}
+                  />
                 )}
               </div>
             </>
           )}
         </main>
       </div>
+
+      {/* 打标签的面板。改动即保存，关掉面板就是确认 —— 所以没有确定按钮 */}
+      {editingTags && (
+        <TagPicker
+          book={editingTags}
+          tags={tags}
+          onClose={() => setEditingTags(null)}
+          onSaved={(next) => {
+            setTags(next)
+            // 标签表变了，但**书卡上的标签**与「按标签筛」用的是 books 里的 tags，
+            // 所以还得再拉一次书库，否则面板里勾了、卡片上却看不见
+            void refresh()
+          }}
+          onNotify={notify}
+        />
+      )}
 
       {toast && <div className="toast">{toast}</div>}
     </div>

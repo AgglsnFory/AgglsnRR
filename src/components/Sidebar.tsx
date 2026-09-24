@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 
-export type Tab = 'library' | 'recent' | 'search' | 'settings'
+export type Tab = 'library' | 'recent' | 'search' | 'notes' | 'stats' | 'settings'
 
 interface Props {
   tab: Tab
@@ -8,6 +8,8 @@ interface Props {
   libraryCount: number
   recentCount: number
   pendingCount: number
+  /** 高亮 + 笔记的条数（角标）。0 时不显示 */
+  noteCount: number
   busy: string | null
   onAddDir: () => void
 }
@@ -45,10 +47,29 @@ const IconSearch = () => (
   </svg>
 )
 
+/** 一支笔压着一道横线 —— 「写下来的东西」 */
+const IconNote = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <path d="M2.6 10.9l7.3-7.3a1.6 1.6 0 0 1 2.3 2.3l-7.3 7.3-2.9.6z" />
+    <path d="M9.6 3.9l2.5 2.5" />
+    <path d="M2.6 14.1h10.8" />
+  </svg>
+)
+
+/** 三根柱子 —— 统计 */
+const IconChart = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
+    <path d="M2.6 13.4h10.8" />
+    <path d="M4.4 13.4V8.6M8 13.4V3.4M11.6 13.4v-3" />
+  </svg>
+)
+
 const READ_ITEMS: { key: Tab; label: string; icon: FC }[] = [
   { key: 'library', label: '书库', icon: IconShelf },
   { key: 'recent', label: '最近在读', icon: IconReading },
   { key: 'search', label: '全文搜索', icon: IconSearch },
+  { key: 'notes', label: '笔记与高亮', icon: IconNote },
+  { key: 'stats', label: '阅读统计', icon: IconChart },
 ]
 
 export default function Sidebar({
@@ -57,11 +78,18 @@ export default function Sidebar({
   libraryCount,
   recentCount,
   pendingCount,
+  noteCount,
   busy,
   onAddDir,
 }: Props) {
   const countOf = (key: Tab) =>
-    key === 'library' ? libraryCount : key === 'recent' ? recentCount : 0
+    key === 'library'
+      ? libraryCount
+      : key === 'recent'
+        ? recentCount
+        : key === 'notes'
+          ? noteCount
+          : 0
 
   const renderItem = ({ key, label, icon: Icon }: (typeof READ_ITEMS)[number]) => (
     <button

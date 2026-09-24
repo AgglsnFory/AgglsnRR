@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { Book } from '../api'
 import { api, humanSize, isReadable } from '../api'
+import { tagHue } from './TagBar'
 
 /**
  * 逐本各取各的封面，互不牵连。
@@ -77,9 +78,18 @@ interface Props {
   books: Book[]
   onOpen: (book: Book) => void
   onRemove: (book: Book) => void
+  onEditTags: (book: Book) => void
 }
 
-export default function BookGrid({ books, onOpen, onRemove }: Props) {
+/** 书卡右下角那个标签图标 */
+const IconTag = () => (
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={1.4}>
+    <path d="M2.9 7.4V3.4h4l6 6-3.5 3.5z" />
+    <circle cx="5.3" cy="5.3" r="0.9" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props) {
   const covers = useCoverUrls(books)
 
   return (
@@ -115,6 +125,16 @@ export default function BookGrid({ books, onOpen, onRemove }: Props) {
               <div className="card-tools">
                 <button
                   className="card-tool"
+                  title="标签"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onEditTags(book)
+                  }}
+                >
+                  <IconTag />
+                </button>
+                <button
+                  className="card-tool"
                   title="从书库移除（不动原文件）"
                   onClick={(e) => {
                     e.stopPropagation()
@@ -132,6 +152,22 @@ export default function BookGrid({ books, onOpen, onRemove }: Props) {
             </div>
             <div className="card-title">{book.title}</div>
             <div className="card-sub">{book.author ?? '未知作者'}</div>
+            {/* 书卡上只给前两个 + 一个「+N」。标签是分类线索，不是清单 ——
+                一排刷屏的标签会让书架看着像文件夹，要点开面板才看全 */}
+            {book.tags.length > 0 && (
+              <div className="card-tags">
+                {book.tags.slice(0, 2).map((name) => (
+                  <span
+                    key={name}
+                    className="card-tag"
+                    style={{ '--tag-h': tagHue(name) } as CSSProperties}
+                  >
+                    {name}
+                  </span>
+                ))}
+                {book.tags.length > 2 && <span className="card-tag card-tag-more">+{book.tags.length - 2}</span>}
+              </div>
+            )}
           </div>
         )
       })}

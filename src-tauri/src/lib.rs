@@ -664,6 +664,184 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()
     db::set_setting(&conn, &key, &value).map_err(err)
 }
 
+// ---------------------------------------------------------------------------
+// 标签
+// ---------------------------------------------------------------------------
+
+/// 标签名统一在这里收口：前后空白剔掉、空名字挡回去。
+///
+/// 只管首尾空白，**不动中间的** —— 「科幻 小说」里那个空格是用户敲的，
+/// 换个字符他下次就找不到了。大小写也不用管：表上带了 COLLATE NOCASE。
+fn clean_tag_name(name: &str) -> Res<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("标签名不能是空的".into());
+    }
+    if trimmed.chars().count() > 24 {
+        return Err("标签名最多 24 个字".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn list_tags(state: State<'_, AppState>) -> Res<Vec<db::Tag>> {
+    let conn = db_lock(&state)?;
+    db::list_tags(&conn).map_err(err)
+}
+
+#[tauri::command]
+fn create_tag(state: State<'_, AppState>, name: String) -> Res<db::Tag> {
+    let name = clean_tag_name(&name)?;
+    let conn = db_lock(&state)?;
+    db::create_tag(&conn, &name).map_err(err)
+}
+
+#[tauri::command]
+fn rename_tag(state: State<'_, AppState>, id: i64, name: String) -> Res<Vec<db::Tag>> {
+    let name = clean_tag_name(&name)?;
+    let conn = db_lock(&state)?;
+    if db::tag_name_taken(&conn, &name, id).map_err(err)? {
+        return Err(format!("已经有叫「{name}」的标签了"));
+    }
+    db::rename_tag(&conn, id, &name).map_err(err)?;
+    db::list_tags(&conn).map_err(err)
+}
+
+#[tauri::command]
+fn delete_tag(state: State<'_, AppState>, id: i64) -> Res<Vec<db::Tag>> {
+    let conn = db_lock(&state)?;
+    db::delete_tag(&conn, id).map_err(err)?;
+    db::list_tags(&conn).map_err(err)
+}
+
+/// 设置一本书的标签。传进来的名字就是这本书**最终**的标签集合。
+#[tauri::command]
+fn set_book_tags(state: State<'_, AppState>, book_id: i64, tags: Vec<String>) -> Res<Vec<db::Tag>> {
+    let mut cleaned = Vec::with_capacity(tags.len());
+    for raw in &tags {
+        cleaned.push(clean_tag_name(raw)?);
+    }
+    let conn = db_lock(&state)?;
+    db::set_book_tags(&conn, book_id, &cleaned).map_err(err)?;
+    db::list_tags(&conn).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// 阅读统计
+// ---------------------------------------------------------------------------
+
+/// 记一次阅读。时长是**前端**算出来的有效时长（用户真在翻页/动鼠标的那段），
+/// 后端只负责存 —— 它看不到用户有没有在动，裁不了空闲。
+#[tauri::command]
+fn add_reading_session(
+    state: State<'_, AppState>,
+    book_id: i64,
+    started_at: i64,
+    seconds: i64,
+    from_percent: f64,
+    to_percent: f64,
+) -> Res<()> {
+    // 秒数下限挡在命令层：几秒的「误触」记进去只会让统计页多出一堆噪点
+    if seconds < 5 {
+        return Ok(());
+    }
+    let conn = db_lock(&state)?;
+    db::add_session(&conn, book_id, started_at, seconds, from_percent, to_percent).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn reading_stats(state: State<'_, AppState>, days: Option<i64>) -> Res<db::ReadingStats> {
+    let conn = db_lock(&state)?;
+    db::reading_stats(&conn, days.unwrap_or(14)).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// 批注（高亮 + 笔记）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn list_annotations(state: State<'_, AppState>, book_id: Option<i64>) -> Res<Vec<db::Annotation>> {
+    let conn = db_lock(&state)?;
+    db::list_annotations(&conn, book_id).map_err(err)
+}
+
+#[tauri::command]
+fn annotation_counts(state: State<'_, AppState>) -> Res<db::AnnotationCounts> {
+    let conn = db_lock(&state)?;
+    db::annotation_counts(&conn).map_err(err)
+}
+
+/// 新建批注。
+///
+/// 参数刻意收成「一条记录该有的样子」，而不是拆成六个可选参数摆在命令签名里 ——
+/// 六个 `Option<String>` 排在一起，前端漏传一个（或顺序传错）编译器一声不吭，
+/// 症状是「笔记记到别人头上」，那种 bug 得靠肉眼翻数据才发现。
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewAnnotationArgs {
+    book_id: i64,
+    locator: String,
+    excerpt: String,
+    note: Option<String>,
+    color: Option<String>,
+    chapter: Option<String>,
+    percent: f64,
+}
+
+#[tauri::command]
+fn add_annotation(state: State<'_, AppState>, item: NewAnnotationArgs) -> Res<db::Annotation> {
+    if item.locator.trim().is_empty() {
+        return Err("这条批注没有定位信息，存不了".into());
+    }
+    let has_text = item.color.is_some() || item.note.as_deref().is_some_and(|n| !n.trim().is_empty());
+    if !has_text {
+        return Err("既没有高亮也没有笔记内容".into());
+    }
+
+    let conn = db_lock(&state)?;
+    let id = db::add_annotation(
+        &conn,
+        &db::NewAnnotation {
+            book_id: item.book_id,
+            locator: item.locator.trim(),
+            excerpt: &item.excerpt,
+            note: item.note.as_deref(),
+            color: item.color.as_deref(),
+            chapter: item.chapter.as_deref(),
+            percent: item.percent,
+        },
+    )
+    .map_err(err)?;
+
+    // 回传完整记录（带书名），前端拿到就能直接画进列表，不必再拉一次全量
+    db::list_annotations(&conn, Some(item.book_id))
+        .map_err(err)?
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| "批注写入后读不回来".to_string())
+}
+
+#[tauri::command]
+fn set_annotation_note(state: State<'_, AppState>, id: i64, note: Option<String>) -> Res<()> {
+    // 空字符串等于「没写」—— 统一成 NULL，免得列表里冒出一条空白笔记
+    let note = note.filter(|n| !n.trim().is_empty());
+    let conn = db_lock(&state)?;
+    db::set_annotation_note(&conn, id, note.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+fn set_annotation_color(state: State<'_, AppState>, id: i64, color: Option<String>) -> Res<()> {
+    let conn = db_lock(&state)?;
+    db::set_annotation_color(&conn, id, color.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+fn delete_annotation(state: State<'_, AppState>, id: i64) -> Res<()> {
+    let conn = db_lock(&state)?;
+    db::delete_annotation(&conn, id).map_err(err)
+}
+
 /// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     std::env::current_exe()
@@ -738,6 +916,19 @@ pub fn run() {
             remove_dict,
             lookup_word,
             list_dict_files,
+            list_tags,
+            create_tag,
+            rename_tag,
+            delete_tag,
+            set_book_tags,
+            add_reading_session,
+            reading_stats,
+            list_annotations,
+            annotation_counts,
+            add_annotation,
+            set_annotation_note,
+            set_annotation_color,
+            delete_annotation,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

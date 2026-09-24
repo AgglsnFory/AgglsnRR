@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ComponentType, CSSProperties } from 'react'
-import type { Book, Bookmark, LookupEntry } from '../api'
+import type { Annotation, Book, Bookmark, LookupEntry } from '../api'
 import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
+import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
 import { usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad } from '../readers/bookFrame'
 import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
-import type { ReaderApi, ReaderProps, SelectionPayload, TocItem } from '../readers/types'
+import type {
+  ReaderApi,
+  ReaderProps,
+  SelectionAnchor,
+  SelectionPayload,
+  TocItem,
+} from '../readers/types'
 import TypeControls from '../components/TypeControls'
 import TitleBar from '../components/TitleBar'
 
@@ -34,7 +41,7 @@ interface Props {
   onNotify: (message: string) => void
 }
 
-type Drawer = 'toc' | 'marks' | 'settings' | null
+type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | null
 type FlipDir = 'next' | 'prev'
 
 /** 鼠标进入窗口顶端这一条，才唤出标题栏与功能按钮 —— 移到别处一律不打扰 */
@@ -46,6 +53,35 @@ const CHROME_LINGER = 420
 const FLIP_MS = 340
 /** 首次进入的翻页指引停留多久，之后自己淡去 */
 const TOUR_MS = 10000
+
+/**
+ * 笔记编辑弹层的内容。
+ *
+ * 「高亮」与「想法」在库里是同一条记录的两个可空列，所以这里也归于一个弹层：
+ * 从划词浮层进来时默认就挂着高亮（只写想法的话，书上一点痕迹都没有，
+ * 回头根本找不到自己写过什么）；从已有记录进来时带着它现在的颜色与文字。
+ */
+interface NoteDraft {
+  /** 库里那条记录的主键；null = 还没存过 */
+  id: number | null
+  locator: string
+  excerpt: string
+  chapter: string | null
+  percent: number
+  /** null = 只要想法，不要高亮 */
+  color: string | null
+  text: string
+}
+
+/**
+ * 有效阅读时长的两个参数。
+ *
+ * 判据是「用户刚才有没有动」：每 5 秒记一次账，但只有距上次交互不到 60 秒的那几拍
+ * 才算数。挂在书上发呆、去接杯水回来，都不该进统计 —— 而这件事**只有前端**知道，
+ * 后端看不到鼠标。
+ */
+const TICK_MS = 5000
+const IDLE_MS = 60000
 
 const ChevronLeft = ({ size = 14 }: { size?: number }) => (
   <svg
@@ -133,15 +169,68 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const dictTimer = useRef<number | null>(null)
   /** 最近一次划词的时刻。翻页热区用它避开「拖选顺手翻页」 */
   const lastSelectAt = useRef(0)
-  /** 划词释义卡。null = 不显示 */
-  const [dictCard, setDictCard] = useState<{
-    /** 用户选中的词（原样，含大小写） */
+  /**
+   * 划词浮层（操作行 + 释义卡）。null = 不显示。
+   *
+   * 这几样凑成一个状态是因为它们**同源**：都由一次划词产生、贴在同一个位置、
+   * 都要在选区消失时一起收起。拆成几个独立状态就得让它们同步生死，迟早漂掉。
+   */
+  const [sel, setSel] = useState<{
+    /** 查词典用的词（截断到 40 字，整段话不在词典的语义里） */
     word: string
+    /** 选中的完整原文 —— 存高亮时用的就是它 */
+    excerpt: string
+    /** 选区锚点。null = 这个引擎给不出定位（PDF / TXT），高亮入口会收起 */
+    anchor: SelectionAnchor | null
     /** 每部词典一条（后端已排好序：中文释义在前） */
     entries: LookupEntry[] | null
     rect: SelectionPayload['rect']
     pending: boolean
   } | null>(null)
+
+  /** 这本书的所有高亮与笔记 */
+  const [notes, setNotes] = useState<Annotation[]>([])
+  const [notesLoaded, setNotesLoaded] = useState(false)
+  /** 笔记编辑弹层。null = 不显示 */
+  const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setNotesLoaded(false)
+    api
+      .listAnnotations(book.id)
+      .then((list) => {
+        if (!alive) return
+        setNotes(list)
+        setNotesLoaded(true)
+      })
+      .catch(() => {
+        if (alive) setNotesLoaded(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [book.id])
+
+  /**
+   * 把批注画到书上。
+   *
+   * 依赖里带 `nav` 是必须的：这个 effect 一定会比阅读器先跑一轮（那时 nav 还是
+   * null），批注要等引擎就绪之后才画得上。换章之后 foliate 自己会重放，
+   * 见 FoliateReader 里 create-overlay 那段。
+   *
+   * 只画有颜色的 —— `note` 是读的时候才看的，书上不该留一块没有视觉含义的标记。
+   */
+  useEffect(() => {
+    if (!notesLoaded) return
+    nav?.paintAnnotations?.(
+      notes
+        .filter((a) => a.color)
+        .map((a) => ({ id: a.id, locator: a.locator, color: a.color as string })),
+    )
+  }, [nav, notes, notesLoaded])
+
+  const reloadNotes = useCallback(async () => setNotes(await api.listAnnotations(book.id)), [book.id])
 
   useEffect(() => {
     api
@@ -269,31 +358,39 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
    *
    * 选区清空（点击别处）时把卡片收掉，不留一个悬空的框。
    */
-  const handleSelect = useCallback((payload: SelectionPayload) => {
-    if (dictTimer.current) window.clearTimeout(dictTimer.current)
-    const picked = payload.text.slice(0, 40)
-    if (!picked) {
-      setDictCard(null)
-      return
-    }
-    setDictCard({ word: picked, entries: null, rect: payload.rect, pending: true })
-    lastSelectAt.current = Date.now()
-    dictTimer.current = window.setTimeout(() => {
-      api
-        .lookupWord(picked)
-        .then((res) => {
-          // 只认「还是这个词」的那次结果：慢一点的请求不该覆盖后来选中的词
-          setDictCard((cur) =>
-            cur?.word === picked ? { ...cur, entries: res?.entries ?? [], pending: false } : cur,
-          )
-        })
-        .catch(() => {
-          setDictCard((cur) =>
-            cur?.word === picked ? { ...cur, entries: [], pending: false } : cur,
-          )
-        })
-    }, 120)
-  }, [])
+  const handleSelect = useCallback(
+    (payload: SelectionPayload) => {
+      if (dictTimer.current) window.clearTimeout(dictTimer.current)
+      const excerpt = payload.text
+      const picked = excerpt.slice(0, 40)
+      if (!picked) {
+        setSel(null)
+        return
+      }
+      // 选区锚点只有 foliate 引擎给得出来。拿不到（PDF 是画布光栅化、TXT 是自研
+      // 渲染，两者都没有 CFI）时浮层上就不出现高亮入口 —— 而不是给一个按下去
+      // 没反应的按钮，那比不给更让人以为是坏了。
+      const anchor = nav?.selectionAnchor?.() ?? null
+      setSel({ word: picked, excerpt, anchor, entries: null, rect: payload.rect, pending: true })
+      lastSelectAt.current = Date.now()
+      dictTimer.current = window.setTimeout(() => {
+        api
+          .lookupWord(picked)
+          .then((res) => {
+            // 只认「还是这个词」的那次结果：慢一点的请求不该覆盖后来选中的词
+            setSel((cur) =>
+              cur?.word === picked ? { ...cur, entries: res?.entries ?? [], pending: false } : cur,
+            )
+          })
+          .catch(() => {
+            setSel((cur) =>
+              cur?.word === picked ? { ...cur, entries: [], pending: false } : cur,
+            )
+          })
+      }, 120)
+    },
+    [nav],
+  )
 
   const close = useCallback(() => {
     flush()
@@ -486,16 +583,189 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     setMarks(await api.listBookmarks(book.id))
   }
 
+  // ---- 批注（高亮 + 笔记） ----
+
+  /** 划完词直接上高亮，最常用的一条路，不经过弹层 */
+  const addHighlight = async (color: string) => {
+    const anchor = sel?.anchor
+    if (!anchor) return
+    const excerpt = sel?.excerpt ?? ''
+    try {
+      await api.addAnnotation({
+        bookId: book.id,
+        locator: anchor.locator,
+        excerpt,
+        color,
+        chapter: anchor.chapter,
+        percent: anchor.percent,
+      })
+      await reloadNotes()
+      nav?.clearSelection?.()
+      setSel(null)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
+   * 从划词浮层开一条草稿。
+   *
+   * 默认就带上高亮：只写想法的话，书上一点痕迹都没有 —— 回头读到这儿
+   * 根本不知道自己在哪句旁边写过东西。不想要高亮可以在弹层里取消勾选。
+   */
+  const startNoteFromSelection = () => {
+    const anchor = sel?.anchor
+    if (!anchor) return
+    const excerpt = sel?.excerpt ?? ''
+    nav?.clearSelection?.()
+    setSel(null)
+    setNoteDraft({
+      id: null,
+      locator: anchor.locator,
+      excerpt,
+      chapter: anchor.chapter,
+      percent: anchor.percent,
+      color: DEFAULT_HIGHLIGHT,
+      text: '',
+    })
+  }
+
+  /** 打开一条已有批注：点书上的高亮，或点抽屉里的条目 */
+  const editAnnotation = (item: Annotation) => {
+    setDrawer(null)
+    setNoteDraft({
+      id: item.id,
+      locator: item.locator,
+      excerpt: item.excerpt,
+      chapter: item.chapter,
+      percent: item.percent,
+      color: item.color,
+      text: item.note ?? '',
+    })
+  }
+
+  const removeAnnotation = async (id: number) => {
+    try {
+      await api.deleteAnnotation(id)
+      await reloadNotes()
+      setNoteDraft(null)
+      onNotify('已删除')
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const saveNote = async () => {
+    const draft = noteDraft
+    if (!draft) return
+    const text = draft.text.trim()
+    // 既没有高亮也没有想法，这条记录就没有存在理由。如果是编辑已有的那条，
+    // 用户把两样都清掉的意思显然就是「不要了」—— 删掉比留一条空白更贴他的意图。
+    if (!draft.color && !text) {
+      if (draft.id) await removeAnnotation(draft.id)
+      else setNoteDraft(null)
+      return
+    }
+    try {
+      if (draft.id) {
+        await api.setAnnotationNote(draft.id, text || null)
+        await api.setAnnotationColor(draft.id, draft.color)
+      } else {
+        await api.addAnnotation({
+          bookId: book.id,
+          locator: draft.locator,
+          excerpt: draft.excerpt,
+          note: text || null,
+          color: draft.color,
+          chapter: draft.chapter,
+          percent: draft.percent,
+        })
+      }
+      await reloadNotes()
+      setNoteDraft(null)
+      onNotify(draft.id ? '已保存' : '已记下')
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
+   * 点在书里已有的高亮上。foliate 的 overlayer 做了 hitTest，把命中的 CFI
+   * 抛回来（view.js:395）—— 我们拿它在库里找回那条记录，开编辑弹层。
+   */
+  const handleAnnotationClick = (locator: string) => {
+    const hit = notes.find((a) => a.locator === locator)
+    if (hit) editAnnotation(hit)
+  }
+
+  /**
+   * 有效阅读时长。
+   *
+   * 每 5 秒记一拍，但只有**距上次交互不到 60 秒**的那些拍才计入 —— 挂着书去接杯水、
+   * 或者干脆去睡了，都不该算成「今天读了多久」。这件事只有前端知道，后端看不到鼠标，
+   * 所以时长从这里给（见 db::add_session 的说明）。
+   *
+   * 上报在 effect 的清理里发 —— 关书、切书、关窗都会走到这里。走 IPC 而不是
+   * beforeunload：IPC 是发出去就不管了，不依赖页面还活着。
+   */
+  useEffect(() => {
+    const startedAt = Date.now()
+    const fromPercent = latest.current.percent
+    let activeMs = 0
+    let lastInput = Date.now()
+
+    const bump = () => {
+      lastInput = Date.now()
+    }
+    const onVisible = () => {
+      // 从别的窗口切回来时立刻算「刚动过」，否则回来后的第一拍会被判成空闲
+      if (!document.hidden) bump()
+    }
+    window.addEventListener('pointermove', bump, { passive: true })
+    window.addEventListener('pointerdown', bump, { passive: true })
+    window.addEventListener('wheel', bump, { passive: true })
+    window.addEventListener('keydown', bump)
+    document.addEventListener('visibilitychange', onVisible)
+
+    const timer = window.setInterval(() => {
+      // 窗口不可见（最小化、切到别的应用）一律不计
+      if (document.hidden) return
+      if (Date.now() - lastInput > IDLE_MS) return
+      activeMs += TICK_MS
+    }, TICK_MS)
+
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pointermove', bump)
+      window.removeEventListener('pointerdown', bump)
+      window.removeEventListener('wheel', bump)
+      window.removeEventListener('keydown', bump)
+      document.removeEventListener('visibilitychange', onVisible)
+      const seconds = Math.round(activeMs / 1000)
+      if (seconds >= 5) {
+        void api
+          .addReadingSession({
+            bookId: book.id,
+            startedAt,
+            seconds,
+            fromPercent,
+            toPercent: latest.current.percent,
+          })
+          .catch(() => {})
+      }
+    }
+  }, [book.id])
+
   const Reader = ENGINES[engineOf(book.format)]
   const ready = prep.state === 'ready'
   // 转换期间纸张里是空的：热区点不出东西，指引带也教不了什么，一起收起来
   const showTapZones = prefs.readerMode === 'paginated' && ready
   /**
-   * 释义卡贴在选区上方；但如果选区本来就靠顶（< 200px），压上去会顶出屏幕，
+   * 划词浮层贴在选区上方；但如果选区本来就靠顶（< 200px），压上去会顶出屏幕，
    * 那就翻到选区下面去。卡片是 fixed 定位，所以这里直接算视口坐标。
    */
-  const dictRect = dictCard?.rect ?? null
-  const dictBelow = !!dictRect && dictRect.top < 200
+  const selRect = sel?.rect ?? null
+  const selBelow = !!selRect && selRect.top < 200
   const title = book.author ? `${book.title} · ${book.author}` : book.title
   // 抽屉开着时标题栏必须常驻，否则一移开鼠标就没法关掉它
   const chromeOn = chrome || drawer !== null
@@ -527,6 +797,13 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               onClick={() => setDrawer(drawer === 'marks' ? null : 'marks')}
             >
               书签
+            </button>
+            <button
+              className="tb-btn"
+              data-on={drawer === 'notes'}
+              onClick={() => setDrawer(drawer === 'notes' ? null : 'notes')}
+            >
+              笔记{notes.length > 0 && <span className="tb-count">{notes.length}</span>}
             </button>
             <button className="tb-btn" onClick={() => void addMark()}>
               标记
@@ -608,6 +885,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                   onReady={setNav}
                   onToc={handleToc}
                   onSelect={handleSelect}
+                  onAnnotationClick={handleAnnotationClick}
                 />
               ) : prep.state === 'converting' ? (
                 <div className="reader-prep">
@@ -651,62 +929,149 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
           </div>
         </div>
 
-        {/* 划词释义卡。fixed 定位：它跟的是选区在**视口**里的位置，
-            而不是纸张里的位置（纸张会随窗口尺寸变化） */}
-        {dictCard && (
+        {/* 划词浮层：上面一条操作（高亮 / 写笔记），下面是词典释义。
+            合在一张卡里是因为它们**同源** —— 都由这一次划词产生、贴同一个位置、
+            一起收起；拆成两个浮层就得让它们同步生死，迟早会有一个赖着不走。
+            fixed 定位：跟的是选区在**视口**里的位置，不是纸张里的（纸张会随窗口变）。 */}
+        {sel && (
           <div
             className="dict-card"
-            data-below={dictBelow ? 'true' : 'false'}
+            data-below={selBelow ? 'true' : 'false'}
             style={
-              dictRect
+              selRect
                 ? {
                     // 水平居中于选区，并夹在视口内，免得靠边的词把卡片推出去
                     left: `${Math.min(
-                      Math.max(dictRect.left + dictRect.width / 2, 180),
+                      Math.max(selRect.left + selRect.width / 2, 180),
                       window.innerWidth - 180,
                     )}px`,
-                    top: `${dictBelow ? dictRect.top + dictRect.height + 10 : dictRect.top - 10}px`,
+                    top: `${selBelow ? selRect.top + selRect.height + 10 : selRect.top - 10}px`,
                   }
                 : undefined
             }
           >
-            <div className="dict-head">
-              <span className="dict-word">{dictCard.word}</span>
-              <button
-                className="dict-close"
-                onClick={() => setDictCard(null)}
-                aria-label="关闭"
-              >
+            <div className="sel-actions">
+              {sel.anchor ? (
+                <>
+                  <span className="sel-label">高亮</span>
+                  {HIGHLIGHT_COLORS.map((c) => (
+                    <button
+                      key={c.value}
+                      className="hl-dot"
+                      style={{ '--hl': c.value } as CSSProperties}
+                      title={`${c.name}色高亮`}
+                      aria-label={`${c.name}色高亮`}
+                      onClick={() => void addHighlight(c.value)}
+                    />
+                  ))}
+                  <span className="sel-sep" />
+                  <button className="sel-act" onClick={startNoteFromSelection}>
+                    写笔记
+                  </button>
+                </>
+              ) : (
+                // PDF 是画布光栅化、TXT 是自研渲染，两者都给不出 CFI 定位。
+                // 直说，而不是给一个按下去没反应的按钮。
+                <span className="sel-label">这个格式还不支持划线</span>
+              )}
+              <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
                 ×
               </button>
             </div>
-            {dictCard.pending ? (
+            <div className="dict-head">
+              <span className="dict-word">{sel.word}</span>
+            </div>
+            {sel.pending ? (
               <p className="dict-note">查询中…</p>
-            ) : !dictCard.entries?.length ? (
+            ) : !sel.entries?.length ? (
               <p className="dict-note">
-                词典里没有「{dictCard.word}」。没装词典的话，去设置 →「离线词典」导入一部。
+                词典里没有「{sel.word}」。想查词的话，去设置 →「离线词典」导入一部。
               </p>
             ) : (
               // 一部词典一块，**全部列出来**：装了英汉 + 汉英 + 现代汉语词典时，
               // 只看得到其中一部就等于让 SQLite 的返回顺序替用户挑了词典。
               // 顺序由后端定：有中文释义的（拼音 + 注释）排最上面。
-              dictCard.entries.map((hit) => (
+              sel.entries.map((hit) => (
                 <div className="dict-block" key={hit.book}>
                   <div className="dict-block-head">
-                    {hit.entry !== dictCard.word && <span className="dict-lex">{hit.entry}</span>}
+                    {hit.entry !== sel.word && <span className="dict-lex">{hit.entry}</span>}
                     {hit.phonetic && <span className="dict-phon">{hit.phonetic}</span>}
                     <span className="dict-book">{hit.book}</span>
                   </div>
                   {/* 命中的是变体就如实说 —— 不然用户会以为 running 的解释本来就长这样 */}
                   {hit.approximated && (
                     <p className="dict-note">
-                      这是 <b>{hit.entry}</b> 的解释（你选的是 {dictCard.word}）
+                      这是 <b>{hit.entry}</b> 的解释（你选的是 {sel.word}）
                     </p>
                   )}
                   <pre className="dict-body">{hit.body}</pre>
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {/* 笔记编辑弹层。高亮与想法在这里一次改完 —— 它们在库里本就是同一条记录 */}
+        {noteDraft && (
+          <div className="note-modal" onClick={() => setNoteDraft(null)}>
+            <div className="note-panel" onClick={(e) => e.stopPropagation()}>
+              <div className="note-head">
+                <span className="note-title">{noteDraft.id ? '编辑这条' : '写点什么'}</span>
+                <button className="dict-close" onClick={() => setNoteDraft(null)} aria-label="关闭">
+                  ×
+                </button>
+              </div>
+              {noteDraft.excerpt && <p className="note-quote">{noteDraft.excerpt}</p>}
+              <textarea
+                className="note-input"
+                autoFocus
+                placeholder="这一段让你想到什么？"
+                value={noteDraft.text}
+                onChange={(e) =>
+                  setNoteDraft((cur) => (cur ? { ...cur, text: e.target.value } : cur))
+                }
+                onKeyDown={(e) => {
+                  // Ctrl/Cmd + Enter 保存：Esc 已经被「关弹层」占了，
+                  // 而在这个输入框里敲回车应该就是换行
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault()
+                    void saveNote()
+                  }
+                }}
+              />
+              <div className="note-foot">
+                <span className="sel-label">高亮</span>
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button
+                    key={c.value}
+                    className="hl-dot"
+                    data-on={noteDraft.color === c.value}
+                    style={{ '--hl': c.value } as CSSProperties}
+                    title={`${c.name}色高亮`}
+                    aria-label={`${c.name}色高亮`}
+                    onClick={() =>
+                      // 再点一次取消高亮：想只留想法的人需要一条出路，
+                      // 否则「高亮」就成了强制项
+                      setNoteDraft((cur) =>
+                        cur ? { ...cur, color: cur.color === c.value ? null : c.value } : cur,
+                      )
+                    }
+                  />
+                ))}
+                <span className="note-spacer" />
+                {noteDraft.id && (
+                  <button
+                    className="btn btn-danger"
+                    onClick={() => void removeAnnotation(noteDraft.id as number)}
+                  >
+                    删除
+                  </button>
+                )}
+                <button className="btn btn-primary" onClick={() => void saveNote()}>
+                  保存
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -756,7 +1121,15 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 抽屉头被顶栏压住（抽屉 y 0→47，顶栏 y 0→40），按钮根本点不到，
                 而关抽屉靠的是再点一次顶栏的「排版 / 目录 / 书签」，并不缺入口。 */}
             <div className="drawer-head">
-              <span>{drawer === 'toc' ? '目录' : drawer === 'marks' ? '书签' : '排版'}</span>
+              <span>
+                {drawer === 'toc'
+                  ? '目录'
+                  : drawer === 'marks'
+                    ? '书签'
+                    : drawer === 'notes'
+                      ? `笔记与高亮（${notes.length}）`
+                      : '排版'}
+              </span>
             </div>
             <div className="drawer-body">
               {drawer === 'toc' &&
@@ -795,6 +1168,40 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                       </button>
                       <button className="tb-btn" onClick={() => void removeMark(m.id)}>
                         删除
+                      </button>
+                    </div>
+                  ))
+                ))}
+
+              {drawer === 'notes' &&
+                (notes.length === 0 ? (
+                  <p className="drawer-note">
+                    还没有高亮或笔记。在正文里选中一段字，浮层上就能加。
+                  </p>
+                ) : (
+                  notes.map((a) => (
+                    <div key={a.id} className="mark-row note-row">
+                      <button
+                        className="note-item"
+                        onClick={() => {
+                          nav?.goTo(a.locator)
+                          setDrawer(null)
+                        }}
+                      >
+                        {a.excerpt && <span className="note-excerpt">{a.excerpt}</span>}
+                        {a.note && <span className="note-text">{a.note}</span>}
+                        <span className="note-meta">
+                          {a.color && (
+                            <i
+                              className="note-swatch"
+                              style={{ '--hl': a.color } as CSSProperties}
+                            />
+                          )}
+                          {a.chapter ?? `${Math.round(a.percent * 100)}%`}
+                        </span>
+                      </button>
+                      <button className="tb-btn" onClick={() => editAnnotation(a)}>
+                        编辑
                       </button>
                     </div>
                   ))

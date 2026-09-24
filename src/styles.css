@@ -53,6 +53,11 @@ body {
   --active: rgba(0, 0, 0, 0.08);
   --accent: #007aff;
   --accent-soft: rgba(0, 122, 255, 0.12);
+  /* 危险色（删除类操作）。**跟着主题走而不是写死一个红** ——
+     同一个 #ff3b30 在米色纸上够看，在灰纸（#383838）上只有 3.4:1，
+     当按钮文字就糊了。五个主题各给一支对得上自己底色的红。 */
+  --danger: #d70015;
+  --danger-soft: rgba(215, 0, 21, 0.1);
   --on-accent: #ffffff;
   --titlebar-bg: #f2f2f4;
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.09), 0 6px 14px rgba(0, 0, 0, 0.08);
@@ -97,6 +102,8 @@ body {
   --active: rgba(255, 255, 255, 0.1);
   --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, 0.22);
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.18);
   --on-accent: #ffffff;
   --titlebar-bg: #1c1c1e;
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.36);
@@ -149,6 +156,10 @@ body {
      --on-accent 给 #1f1f1f（8.31:1），仍是全项目唯一不用白字的主题。 */
   --accent: #b8b8b8;
   --accent-soft: rgba(184, 184, 184, 0.22);
+  /* 危险色**不跟着抽干色相**：强调色可以是灰的（那是审美选择），
+     但「删除」必须一眼看出是危险的，所以留红，只是提亮到 4.5:1（灰底 #383838）。 */
+  --danger: #ff7a6e;
+  --danger-soft: rgba(255, 122, 110, 0.18);
   --on-accent: #1f1f1f;
   --titlebar-bg: #292929;
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 18px rgba(0, 0, 0, 0.32);
@@ -208,6 +219,8 @@ body {
   --active: rgba(74, 63, 53, 0.11);
   --accent: #b3651f;
   --accent-soft: rgba(179, 101, 31, 0.14);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.1);
   --on-accent: #fffaf3;
   --titlebar-bg: #ece1c9;
   --cover-shadow: 0 1px 2px rgba(74, 63, 53, 0.16), 0 6px 14px rgba(74, 63, 53, 0.13);
@@ -248,6 +261,8 @@ body {
   --active: rgba(47, 59, 43, 0.11);
   --accent: #3f7a2e;
   --accent-soft: rgba(63, 122, 46, 0.14);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.1);
   --on-accent: #f7fbf4;
   --titlebar-bg: #cfdfc6;
   --cover-shadow: 0 1px 2px rgba(47, 59, 43, 0.16), 0 6px 14px rgba(47, 59, 43, 0.13);
@@ -270,6 +285,26 @@ body {
   --scroll-thumb-hover: rgba(47, 59, 43, 0.32);
   --toast-bg: rgba(42, 54, 38, 0.93);
   --toast-fg: #f2f8ee;
+}
+
+/* ---------- 高亮块的透明度与混合模式 ----------
+   foliate 的 Overlayer 画的每一块高亮都读这两个变量（overlayer.js:184-185），
+   而那个 SVG 是它用**宿主**的 document 建的、挂在 paginator 的 shadow root 里 ——
+   所以变量写在这里，注进书页 iframe 是没用的。
+   （自定义配色时由 palette.ts 的 readerColorVars 内联覆盖，那份跟着纸色算。）
+
+   混合模式必须跟着纸的明暗翻面：浅纸用 multiply 像荧光笔、字仍然清楚；
+   深纸用 multiply 会压成一块墨，得换 screen 才看得见字。
+   下面只给浅色主题一份兜底（light / sepia / green 共用），深色的两个单独覆盖。 */
+:root {
+  --overlayer-highlight-opacity: 0.42;
+  --overlayer-highlight-blend-mode: multiply;
+}
+
+[data-theme='dark'],
+[data-theme='graphite'] {
+  --overlayer-highlight-opacity: 0.3;
+  --overlayer-highlight-blend-mode: screen;
 }
 
 /* ---------- 基础控件 ---------- */
@@ -2544,4 +2579,981 @@ select:focus {
   word-break: break-word;
   font-family: inherit;
   color: var(--fg);
+}
+
+/* ==========================================================================
+   标签
+   --------------------------------------------------------------------------
+   色相由**名字**算出来（TagBar.tsx 的 tagHue），这里只负责调子：
+   底色 = 色相 16% 混进主题的表面色，字色 = 色相 78% 混进主题的前景色。
+
+   为什么不写死 hsl(h, 60%, 92%) 那种「浅底深字」：那在浅色主题上好看，
+   到深色主题上就是一颗颗刺眼的浅色药丸。用 color-mix 跟主题令牌调，
+   五套主题自动各得其份 —— 浅底调出深字、深底调出浅字，一个规则管到底。
+   ========================================================================== */
+
+/* 行内会盖掉它；这里只是兜底，免得哪个漏了 --tag-h 就整块颜色失效 */
+.tag-chip,
+.card-tag,
+.tag-dot {
+  --tag-h: 20;
+  --tag-tint: hsl(var(--tag-h) 62% 52%);
+}
+
+.tagbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+  padding: 0 26px 12px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--tag-tint) 15%, var(--surface));
+  color: color-mix(in srgb, var(--tag-tint) 76%, var(--fg));
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tag-chip:hover {
+  background: color-mix(in srgb, var(--tag-tint) 26%, var(--surface));
+}
+
+/* 选中态不换成实心色块：黄色和粉色实心之后压白字是对比度灾难，
+   而保持浅底 + 加一圈同色描边，七个色相都成立，也不改变文字色 */
+.tag-chip[data-on='true'] {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--tag-tint) 30%, var(--surface));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tag-tint) 62%, transparent);
+}
+
+.tag-n {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+/* 书卡上只给前两个 + 一个「+N」：标签是分类线索，不是清单 */
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 2px 0;
+}
+
+.card-tag {
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--tag-tint) 15%, var(--surface));
+  color: color-mix(in srgb, var(--tag-tint) 76%, var(--fg));
+}
+
+.card-tag-more {
+  background: var(--seg-bg);
+  color: var(--fg-faint);
+}
+
+/* ---- 给一本书打标签的面板（书卡上那个标签图标） ---- */
+
+.tag-modal,
+.note-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  background: rgba(0, 0, 0, 0.4);
+  animation: veil-in 0.14s ease;
+}
+
+.tag-panel {
+  width: 100%;
+  max-width: 380px;
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 22px 52px rgba(0, 0, 0, 0.3);
+  animation: panel-in 0.16s ease;
+}
+
+.tag-panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tag-panel-title {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 书名推右边、可截断 —— 它是「在给哪本书打标签」的交代，不是标题 */
+.tag-panel-book {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-list {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.tag-empty {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--fg-faint);
+  line-height: 1.7;
+}
+
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg-muted);
+  transition: background 0.12s ease;
+}
+
+.tag-row:hover {
+  background: var(--hover);
+}
+
+.tag-row[data-on='true'] {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+/* 勾选框固定 12px 宽：没勾时也要占着位，否则勾/不勾之间整行文字会左右跳 */
+.tag-check {
+  flex: none;
+  width: 12px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.tag-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tag-tint);
+}
+
+.tag-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-new {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  padding-top: 12px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tag-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tag-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.tag-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---- 设置页的标签管理 ---- */
+
+.tag-admin {
+  padding: 2px 0 10px;
+}
+
+.tag-admin-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  border-top: 1px solid var(--border);
+}
+
+.tag-admin-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 二次确认那一行文字要能换行 —— 它写的是「删掉这个会波及哪几本书」，
+   截断了就等于没说明白 */
+.tag-admin-warn {
+  white-space: normal;
+  line-height: 1.5;
+  font-size: 12px;
+}
+
+.tag-admin-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12.5px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---- 危险按钮 ---- */
+
+.btn-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+
+.btn-danger:hover {
+  background: var(--danger-soft);
+}
+
+.btn-danger:disabled:hover {
+  background: var(--surface);
+}
+
+.tb-danger {
+  color: var(--danger);
+}
+
+.titlebar-actions .tb-btn.tb-danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0.4;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   笔记与高亮（跨书列表页）
+   ========================================================================== */
+
+/* 列表页是「读句子」的场景，一行太宽会读到串行，所以给版心一个上限。
+   **居中而不是靠左**：宽窗口下把 880px 顶在最左边，右边空出的一大片
+   看起来像布局塌了；居中才像「一栏内容」。
+
+   （设置页不一样 —— 那里是表单，全宽是明确要求过的，别照搬过去。） */
+.annos {
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.anno-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.anno-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--fg-muted);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.anno-chip:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.anno-chip[data-on='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.anno-n {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.anno-hint {
+  font-size: 11px;
+  color: var(--fg-faint);
+  line-height: 1.6;
+  margin-left: 2px;
+}
+
+/* 复用设置页的 group-head，只是顶白收窄 —— 列表页一屏要放下好几组，
+   14px 的组间空会把可视条数压掉一大截 */
+.anno-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 0 0;
+}
+
+.anno-book {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anno-book-meta {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 一行 = 左边可点开的内容 + 右边工具。工具**不藏起来**：
+   这是「回头整理」的页面，编辑和删除是这里的主业，藏起来就得先猜哪儿能点 */
+.anno-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.anno-main {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  /* 给左边那根高亮色条留出位置（它是绝对定位的，见 .anno-swatch） */
+  padding-left: 11px;
+  text-align: left;
+}
+
+.anno-excerpt {
+  position: relative;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.anno-main:hover .anno-excerpt {
+  color: var(--fg);
+}
+
+/* 高亮色块：一根贴着摘录左边的竖条。
+   用条不用整段底色 —— 这里的文字是列表内容，铺底色会跟「选中」抢意思 */
+.anno-swatch {
+  position: absolute;
+  left: -11px;
+  top: 4px;
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--hl);
+}
+
+/* 不带原文的那条（在阅读位置随手记的） */
+.anno-bare {
+  color: var(--fg-faint);
+}
+
+/* 自己写的那句：跟原文要有明确的主次，所以给它一条竖线 + 正文色 */
+.anno-note {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 1px;
+  padding-left: 9px;
+  border-left: 2px solid var(--border-strong);
+}
+
+.anno-meta {
+  font-size: 11px;
+  color: var(--fg-faint);
+  margin-top: 1px;
+}
+
+.anno-tools {
+  grid-column: 2;
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  padding-top: 1px;
+}
+
+.anno-tools .tb-btn {
+  padding: 0 8px;
+  color: var(--fg-muted);
+}
+
+.anno-tools .tb-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* 就地展开的编辑区：横跨整行（在网格里是 1 到最后一列） */
+.anno-edit {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+
+.anno-edit .note-input {
+  min-height: 74px;
+}
+
+.anno-edit-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* ==========================================================================
+   阅读统计
+   ========================================================================== */
+
+/* 柱子只有十几根，拉到 2000px 宽就成了十几块色板。
+   Center 的理由与 .annos 同：跟笔记列表同一个上限，两页版心也对得上 */
+.stats {
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--group-bg);
+}
+
+.stat-label {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.stat-value {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-foot {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+/* 柱高是**百分比**，所以轨道必须有个确定的像素高度（不能只靠 flex:1） */
+.chart {
+  display: flex;
+  gap: 3px;
+  padding: 10px 2px 0;
+}
+
+.chart-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.chart-track {
+  height: 132px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.chart-track i {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 1px 1px;
+  background: var(--accent);
+}
+
+/* 没读的日子画一条贴底细线，而不是什么都没有：
+   柱状图里「缺一根」和「那天是 0」看起来是同一件事 */
+.chart-track i[data-zero='true'] {
+  background: var(--border-strong);
+}
+
+.chart-tick {
+  display: block;
+  height: 15px;
+  font-size: 9.5px;
+  line-height: 15px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-note {
+  margin: 8px 0 2px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--fg-faint);
+}
+
+.stat-rows {
+  padding: 2px 0 8px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 7px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.stat-row:hover {
+  background: var(--hover);
+}
+
+.stat-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-row-meta {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+/* 数值列定宽：不定宽的话每行的时长左缘对不齐，一列数字看着就是散的 */
+.stat-row-value {
+  flex: none;
+  width: 92px;
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+  padding: 8px 0 12px;
+}
+
+.stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+  text-align: left;
+}
+
+.stat-cell b {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-cell span {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.stat-cell-btn:hover {
+  background: var(--accent-soft);
+}
+
+.stat-cell-btn:hover span {
+  color: var(--accent);
+}
+
+.stat-formats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 12px;
+}
+
+.stat-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.stat-format b {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   阅读器：划词操作行 / 高亮色点 / 笔记
+   ========================================================================== */
+
+/* 划词浮层顶部那条操作行。上面一条线把它和下面的释义分开 ——
+   「操作」和「内容」是两回事，长得一样会被当成一回事 */
+.sel-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -2px 0 9px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sel-label {
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.sel-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+}
+
+.sel-act {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.sel-act:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.sel-close {
+  flex: none;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  border-radius: 5px;
+  font-size: 15px;
+  color: var(--fg-faint);
+}
+
+.sel-close:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* 高亮色点。选中环画在**色点外面**、中间隔一层底色 ——
+   直接在色点上描边会改掉它看起来的颜色，而它的全部意义就是那个颜色 */
+.hl-dot {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--hl);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.hl-dot:hover {
+  transform: scale(1.16);
+}
+
+.hl-dot[data-on='true'] {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--surface),
+    0 0 0 3.5px var(--fg-muted);
+}
+
+/* 顶栏「笔记」按钮上的条数。做成小药丸：按钮字已经很小，
+   数字直挺挺跟在后面会被读成按钮名的一部分（「笔记3」） */
+.tb-count {
+  flex: none;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--reader-accent-soft, var(--accent-soft));
+  color: var(--reader-accent, var(--accent));
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 按钮自己亮起来时，药丸要反过来 —— 否则同色叠同色，数字就没了 */
+.titlebar-actions .tb-btn[data-on='true'] .tb-count {
+  background: var(--reader-accent, var(--accent));
+  color: var(--on-accent);
+}
+
+/* ---- 笔记编辑弹层 ---- */
+
+.note-panel {
+  width: 100%;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 22px 52px rgba(0, 0, 0, 0.3);
+  animation: panel-in 0.16s ease;
+}
+
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 摘出来的原文。左边那道强调色竖线是「这是书里的话，不是你写的」的标记 */
+.note-quote {
+  margin: 0;
+  padding: 8px 11px;
+  max-height: 140px;
+  overflow-y: auto;
+  border-radius: 7px;
+  border-left: 3px solid var(--accent);
+  background: var(--seg-bg);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* textarea 没有任何既有样式（styles.css 里只重置了 input / select），
+   所以这里得把字体、颜色、边框、背景一次给全 */
+.note-input {
+  width: 100%;
+  min-height: 108px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.note-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.note-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.note-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.note-spacer {
+  flex: 1;
+}
+
+/* ---- 抽屉里的笔记条目 ---- */
+
+.note-row {
+  align-items: flex-start;
+}
+
+.note-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--fg-muted);
+  transition: background 0.12s ease;
+}
+
+.note-item:hover {
+  background: var(--hover);
+}
+
+.note-excerpt {
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 自己写的那句在抽屉里要能一眼跟原文分开，所以给正文色 */
+.note-text {
+  color: var(--fg);
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.note-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.note-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--hl);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tag-modal,
+  .note-modal,
+  .tag-panel,
+  .note-panel {
+    animation: none;
+  }
 }
