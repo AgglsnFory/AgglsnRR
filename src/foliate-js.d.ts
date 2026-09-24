@@ -24,6 +24,27 @@ declare module 'foliate-js/*' {
      */
     addAnnotation(annotation: { value: string } & Record<string, any>, remove?: boolean): Promise<any>
     deleteAnnotation(annotation: { value: string } & Record<string, any>): Promise<any>
+    /**
+     * ⚠️ **这个方法我们不用。** 2026-09-24 实测踩到它两个毛病（白屏 + 卡死）：
+     *
+     * 1. **它每找到一批就 `addAnnotation()` 往书里挂高亮**（view.js:547）。搜一个
+     *    常用字能命中上千条 → 上千次 overlayer 重绘 + 上千个悬着的 async 任务
+     *    → 界面直接卡死。
+     * 2. **它读目录进度的两处漏了可选链**（view.js:549，同一个文件另外五处都写了
+     *    `?.`）。`#tocProgress` 只在 `open()` 里赋值、在 `close()` 里被置成 `null`，
+     *    所以搜索一旦跑到 view 被关掉之后，那一行就抛
+     *    「Cannot read properties of null (reading 'getProgress')」。异常从 async
+     *    generator 里冒出来没有接收者 → React 卸掉整棵树 → 白屏。
+     *
+     * 我们改用 `src/readers/foliateSearch.ts`：同样拿 foliate 的公开模块
+     * （`searchMatcher` / `textWalker` / `section.createDocument()` / `view.getCFI()`）
+     * 串一遍，但不加任何批注、每节之间可以停、单节出错只废这一节。
+     *
+     * 这两条声明留在类型文件里只为记录结论 —— 除非上游把 549 行的 `?.` 补上、
+     * 并且去掉「边搜边加批注」，否则别回头用它。
+     */
+    search(opts: { query: string; index?: number }): AsyncGenerator<any>
+    clearSearch(): void
   }
   export const makeBook: (file: any) => Promise<any>
 }
@@ -58,6 +79,49 @@ declare module 'foliate-js/overlayer.js' {
  * 只声明我们真用到的部分 —— 目前是 epubRepair.ts 里「列一遍包内条目」那一次。
  * 它和 foliate 的 makeZipLoader 用的是同一个读取器，行为一致。
  */
+/**
+ * foliate 的正文匹配器。
+ *
+ * 它把「遍历文档取出一串串文本」和「在这一串里找词」拆成两件事：`text-walker.js`
+ * 负责前者，`searchMatcher` 把两者接起来，返回一个
+ * `(doc, query) => Iterable<{ range, excerpt }>` 的生成器函数。
+ *
+ * 这正是 `view.search()` 内部用的那两个东西（view.js:531-534）—— 我们自己串
+ * 全书搜索时直接用它们，不必再经过那条会炸的路径。
+ */
+declare module 'foliate-js/search.js' {
+  /** `excerpt` 是三段式：命中点之前的一段 / 命中的原文 / 之后的一段（两端带省略号） */
+  export interface SearchExcerpt {
+    pre: string
+    match: string
+    post: string
+  }
+  export interface SearchResult {
+    /** 命中处的真实 DOM Range —— 交给 `view.getCFI(index, range)` 就得到 CFI */
+    range: Range
+    excerpt: SearchExcerpt
+  }
+  export function searchMatcher(
+    textWalker: any,
+    opts: {
+      /** locale 字符串（不是 `Intl.Locale` 对象）。默认 'en' */
+      defaultLocale?: string
+      matchCase?: boolean
+      matchDiacritics?: boolean
+      /** 整词匹配。中文别开 —— 中文没有词边界 */
+      matchWholeWords?: boolean
+    },
+  ): (doc: Document, query: string) => Generator<SearchResult>
+}
+
+/** 按文本节点遍历文档（跳过 script / style）。foliate 也是这么喂给 searchMatcher 的 */
+declare module 'foliate-js/text-walker.js' {
+  export function textWalker(
+    doc: Document,
+    cb: (strs: string[], makeRange: (...args: any[]) => Range) => any,
+  ): any
+}
+
 declare module 'foliate-js/vendor/zip.js' {
   export interface ZipEntry {
     filename: string

@@ -360,6 +360,14 @@ export const api = {
   setAnnotationColor: (id: number, color: string | null) =>
     invoke<void>('set_annotation_color', { id, color }),
   deleteAnnotation: (id: number) => invoke<void>('delete_annotation', { id }),
+
+  // ---- 导出 ----
+  /**
+   * 把文本写到用户选定的路径。路径来自系统的「另存为」对话框，
+   * 后端不自己拼目录 —— 导出到哪儿是用户的权利。返回写进去的字节数。
+   */
+  writeTextFile: (path: string, contents: string) =>
+    invoke<number>('write_text_file', { path, contents }),
 }
 
 export function humanSize(bytes: number): string {

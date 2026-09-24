@@ -842,6 +842,26 @@ fn delete_annotation(state: State<'_, AppState>, id: i64) -> Res<()> {
     db::delete_annotation(&conn, id).map_err(err)
 }
 
+/// 把一段文本写到用户选定的路径（导出批注用）。
+///
+/// 路径来自前端弹的系统「另存为」对话框，这里**不自己拼任何目录** ——
+/// 导出到哪儿是用户的权利，写死一个「导出目录」反而要人自己去翻它。
+/// 返回写进去的字节数，前端拿它显示大小；失败时把操作系统的原话抛回去，
+/// 比笼统的「导出失败」有用得多（十有八九是目录不存在或没有写权限）。
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Res<u64> {
+    let path = Path::new(&path);
+    if let Some(dir) = path.parent() {
+        // 只挡「目录不存在」这一种最常见的手误。空 parent 说明是相对路径，
+        // 那就不猜了，交给操作系统去报错。
+        if !dir.as_os_str().is_empty() && !dir.is_dir() {
+            return Err(format!("目录不存在：{}", dir.display()));
+        }
+    }
+    std::fs::write(path, contents.as_bytes()).map_err(err)?;
+    Ok(contents.len() as u64)
+}
+
 /// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     std::env::current_exe()
@@ -929,6 +949,7 @@ pub fn run() {
             set_annotation_note,
             set_annotation_color,
             delete_annotation,
+            write_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

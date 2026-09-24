@@ -477,6 +477,15 @@ select {
   color: var(--fg);
 }
 
+/* 只有图标的按钮。照 padding 撑出来是个扁矩形，跟旁边那些两个字宽的按钮
+   排在一起会显得没对齐 —— 直接给正方形并居中。（要写在 .tb-btn 之后，
+   两边特异性一样，靠顺序取胜。） */
+.tb-icon-btn {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
 .titlebar-actions .tb-btn[data-on='true'] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1637,6 +1646,128 @@ select {
   margin: 8px 2px;
 }
 
+/* ---------- 正文搜索 ---------- */
+
+.find-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 2px 0 10px;
+}
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.find-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* type=search 会带一个浏览器自绘的清除叉，五套主题下都是同一副黑样，
+   跟这里的配色对不上；用户自己删字就行，收掉 */
+.find-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.find-input::placeholder {
+  color: var(--fg-faint);
+}
+
+/* 提交按钮。搜索**只在按下它（或回车）之后才开始** —— 边打边搜要在中途白搜好几遍，
+   每遍都得逐节解压 + 建文档 + 跑匹配，用户感觉到的就是打字卡。
+   做成图标而不是「搜索」两个字：这条栏在抽屉里本来就窄。 */
+.find-go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.find-go:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+/* 输入框空着（没得搜）、或者正在搜（再点一遍只是从头再来）—— 两种都按不动 */
+.find-go:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.find-stat {
+  margin: 0 2px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-faint);
+}
+
+/* 结果条目是两行的（章节名 + 摘录），用不了 .toc-item 那套单行省略 */
+.find-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.find-hit:hover {
+  background: var(--hover);
+}
+
+/* 停在刚才点开的那条上 —— 一口气跳了五六处之后，得知道自己上一条看的是哪 */
+.find-hit[data-on='true'] {
+  background: var(--accent-soft);
+}
+
+.find-chapter {
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.find-excerpt {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--fg-muted);
+  /* 摘录可能挺长（foliate 按句子边界截），最多给三行，别让一条结果占掉半屏 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 命中词。**必须覆盖 mark 的浏览器默认样式**（黄底黑字）——
+   在深色和石墨主题上那一抹亮黄会刺眼得跳出来，
+   所以改用跟「选中态的标签 chip」同一套强调色。 */
+.find-excerpt mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .mark-row {
   display: flex;
   gap: 6px;
@@ -2355,6 +2486,43 @@ select:focus {
   width: auto;
 }
 
+/* 提交按钮。检索**只在按下它（或回车）之后才开始** —— 边打边搜要在中途白查好几遍，
+   每遍都得扫一遍索引，用户感觉到的就是打字卡。
+   min-width 是为了「搜索」↔「搜索中…」来回切的时候按钮宽度不跳。 */
+.search-go {
+  flex: none;
+  min-width: 76px;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.search-go:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.search-go:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 改成提交制之后，还没查过的时候整页是空的 —— 这行字在那儿接着用户 */
+.search-tip {
+  flex: none;
+  margin: 0;
+  padding: 0 26px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--fg-faint);
+}
+
 .search-meta {
   flex: none;
   font-size: 12px;
@@ -2922,6 +3090,98 @@ select:focus {
 .annos {
   max-width: 880px;
   margin: 0 auto;
+}
+
+/* ---- 批注列表的头部：筛选在左、导出在右 ---- */
+
+.anno-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* 外层已经给过下边距，内层就别再来一份 */
+.anno-head .anno-filter {
+  margin-bottom: 0;
+}
+
+.anno-export {
+  position: relative;
+  flex: none;
+}
+
+.anno-export .tb-btn {
+  color: var(--fg-muted);
+}
+
+.anno-export .tb-btn:hover,
+.anno-export .tb-btn[data-on='true'] {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* 只负责接一次点击把菜单收掉，**不压暗页面** ——
+   导出是个轻动作，背后压一层黑会让它看着像有破坏性 */
+.export-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+.export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 51;
+  min-width: 236px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1), 0 14px 36px rgba(0, 0, 0, 0.18);
+  text-align: left;
+}
+
+.export-head {
+  padding: 5px 9px 7px;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.export-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.export-item:hover {
+  background: var(--hover);
+}
+
+.export-label {
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+/* 每个选项都得写清「拿去干什么」：Markdown / CSV 这两个词本身不说明用途，
+   光看名字根本选不出来该点哪个 */
+.export-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-faint);
+}
+
+.export-sep {
+  height: 1px;
+  margin: 5px 9px;
+  background: var(--border);
 }
 
 .anno-filter {
@@ -3556,4 +3816,66 @@ select:focus {
   .note-panel {
     animation: none;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * 崩在最外层时的兜底面板（components/ErrorBoundary.tsx）
+ *
+ * 以前这种情况就是一片空白：看不到出了什么事，也没有路可走。现在至少把错误
+ * 原文摆出来 —— 含糊的一句「出错了」既没法拿去搜，也没法截图给谁看。
+ * 全用主题令牌，五个主题下都是能读的。
+ * ------------------------------------------------------------------------- */
+.crash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.crash-card {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.crash-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.crash-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg-muted);
+}
+
+.crash-detail {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--fg-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }

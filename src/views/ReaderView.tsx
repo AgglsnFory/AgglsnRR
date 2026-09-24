@@ -14,6 +14,7 @@ import TxtReader from '../readers/TxtReader'
 import type {
   ReaderApi,
   ReaderProps,
+  SearchHit,
   SelectionAnchor,
   SelectionPayload,
   TocItem,
@@ -41,8 +42,47 @@ interface Props {
   onNotify: (message: string) => void
 }
 
-type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | null
+type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | 'find' | null
 type FlipDir = 'next' | 'prev'
+
+/**
+ * 抽屉头那行字。在这里写成表，而不是在 JSX 里叠五层三元 ——
+ * 每加一个抽屉就得往里塞一层，到第四层已经看不出在比什么了。
+ * （抽屉头目前被顶栏压住看不见，见 BUG_LIST 的 BUG-1；标题先备着，那里修好就能见人。）
+ */
+const DRAWER_TITLE: Record<NonNullable<Drawer>, string> = {
+  toc: '目录',
+  marks: '书签',
+  notes: '笔记与高亮',
+  settings: '排版',
+  find: '搜索正文',
+}
+
+/**
+ * 结果最多渲染这么多条。
+ *
+ * 搜「的」这种字能出上千条 —— 全塞进 DOM 会让面板卡住，而且那种结果本来
+ * 也不是给人一条条看的，该做的是把关键词写具体。
+ */
+const FIND_LIMIT = 300
+
+/**
+ * 把命中的词在摘录里标出来。
+ *
+ * 不标的话用户得自己在整句里找那个字在哪儿 —— 尤其是摘录只截了一小段、
+ * 关键词又刚好在中间的时候。
+ *
+ * 关键词要**转义**：用户搜的是普通字词，`(`、`*`、`[` 这些在正则里都是元字符，
+ * 不转义轻则标不出来、重则整个面板抛错。
+ */
+function markHit(text: string, query: string) {
+  if (!query) return text
+  const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const parts = text.split(new RegExp(`(${pattern})`, 'gi'))
+  return parts.map((part, i) =>
+    part.toLowerCase() === query.toLowerCase() ? <mark key={i}>{part}</mark> : part,
+  )
+}
 
 /** 鼠标进入窗口顶端这一条，才唤出标题栏与功能按钮 —— 移到别处一律不打扰 */
 const CHROME_HOTZONE = 64
@@ -113,6 +153,23 @@ const ChevronRight = ({ size = 26 }: { size?: number }) => (
   </svg>
 )
 
+/** 顶栏的搜索按钮只有图标 —— 那里已经排了七个按钮，再加两个字就挤了 */
+const IconSearch = ({ size = 14 }: { size?: number }) => (
+  <svg
+    viewBox="0 0 16 16"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <circle cx="7.1" cy="7.1" r="4.35" />
+    <path d="M10.4 10.4 14.2 14.2" />
+  </svg>
+)
+
 const IconSpread = ({ on }: { on: boolean }) => (
   <svg
     viewBox="0 0 16 16"
@@ -143,6 +200,28 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const [marks, setMarks] = useState<Bookmark[]>([])
   const [percent, setPercent] = useState(book.percent || 0)
   const [drawer, setDrawer] = useState<Drawer>(null)
+  /**
+   * 搜索框里正在打的字。
+   * **它只是个受控输入框**，改了不触发搜索 —— 边打边搜会让每敲一个字都全书扫一遍，
+   * 敲「中国人的」等于白搜三遍。真正开搜的是下面的 `findQuery`。
+   */
+  const [findText, setFindText] = useState('')
+  /** 已经**提交**出去、正在搜（或搜完）的那个词。只有按回车/点搜索才会变 */
+  const [findQuery, setFindQuery] = useState('')
+  /**
+   * 连按两次回车要能重搜，但 `setFindQuery` 传同一个值不会触发 effect。
+   * 这个计数器就是用来捅一下的 —— 每次提交都 +1，effect 只把它当"再来一次"的信号。
+   */
+  const [findSeq, setFindSeq] = useState(0)
+  const [hits, setHits] = useState<SearchHit[]>([])
+  const [finding, setFinding] = useState(false)
+  /**
+   * 搜索进度：已搜完几节 / 共几节。
+   * 一本书几十节、大书要好几秒，没有这个读数界面看着就跟死了一样。
+   */
+  const [findProg, setFindProg] = useState<{ done: number; total: number } | null>(null)
+  /** 最近一次点开的是哪条结果 —— 跳了几次之后要知道自己刚才看的哪条 */
+  const [lastHit, setLastHit] = useState<string | null>(null)
   /** 沉浸态：默认整条标题栏都不在，鼠标移到顶端才滑出 */
   const [chrome, setChrome] = useState(false)
   /** 首次进入的翻页指引 */
@@ -167,6 +246,18 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const flipping = useRef(false)
   /** 划词查询的去抖计时器 */
   const dictTimer = useRef<number | null>(null)
+  /**
+   * 输入法组合状态 —— 搜索框回车用。
+   *
+   * 光看 `e.nativeEvent.isComposing` 不够。Windows 上的 Chromium 有个已知毛病：
+   * 某些输入法在「回车选词上屏」时 `compositionend` 会**抢在 keydown 之前**触发，
+   * 于是那个 keydown 拿到的 `isComposing` 是 `false`，看着就是个普通回车。
+   * 而打拼音恰好是中文用户的主路径 —— 一踩就是「刚敲完一个词的拼音，
+   * 全书搜索就开始了」。所以自己记一份组合状态，再加一小段时间窗兜底。
+   */
+  const composing = useRef(false)
+  /** 最近一次组合结束的时刻（毫秒），配合上面那条 150ms 的窗口用 */
+  const composeEndAt = useRef(0)
   /** 最近一次划词的时刻。翻页热区用它避开「拖选顺手翻页」 */
   const lastSelectAt = useRef(0)
   /**
@@ -471,11 +562,103 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     [],
   )
 
+  // ---- 正文搜索 ----
+
+  /**
+   * 搜这本书。**只在提交后才跑** —— 按回车或点搜索图标。
+   *
+   * 这里曾经是「去抖 300ms 的边打边搜」。那条路对双方都不划算：敲「中国人的」
+   * 要在中途白搜三遍，每遍都得逐节解压、建文档、跑匹配 —— 用户的感觉就是**打字卡**，
+   * 而真正想要的那一轮还得等他停手。所以输入框现在纯粹是个输入框，
+   * 改字不触发任何搜索；等词敲完整了、按回车，才动手。
+   *
+   * 结果**一节一节地进**（`onHits` 每次给一节的全部命中）：全搜完再显示的话，
+   * 一本大书可能要几秒，界面上什么都不动，用户会以为死掉了。
+   * **刻意不逐条进** —— 逐条会让 React 每命中一次就重渲染一遍整个阅读页，
+   * 搜一个常用字就是上千次，那正是要避开的卡。
+   */
+  useEffect(() => {
+    if (drawer !== 'find') return
+    const q = findQuery.trim()
+    if (!q) {
+      setHits([])
+      setFinding(false)
+      setFindProg(null)
+      nav?.clearSearch?.()
+      return
+    }
+    let alive = true
+    setFinding(true)
+    setFindProg(null)
+    setHits([])
+    setLastHit(null)
+    const run = nav?.searchBook
+    if (!run) {
+      setFinding(false)
+      return
+    }
+    void run(
+      q,
+      (batch) => {
+        if (alive) setHits((cur) => [...cur, ...batch])
+      },
+      (done, total) => {
+        if (alive) setFindProg({ done, total })
+      },
+    )
+      // 搜索内部已经把单节的错都吞了（坏包、畸形 HTML），这里只兜最后一层：
+      // 万一还是冒出来，宁可停在这一轮搜索上，也绝不能变成没人接的异常 ——
+      // 那会让 React 卸掉整棵树，也就是「页面整个空白」。
+      .catch(() => 0)
+      .finally(() => {
+        if (alive) setFinding(false)
+      })
+    return () => {
+      alive = false
+      // 光把 alive 关掉只是「不再收结果」，底层那一轮还在逐节解压、建文档 ——
+      // 得喊一声作废，它才会在下一节的边界上停手（foliateSearch 每节开头都查一次）。
+      nav?.clearSearch?.()
+    }
+  }, [findQuery, findSeq, drawer, nav])
+
+  /**
+   * 把输入框里的词提交出去。回车、点图标都走这里。
+   *
+   * `findSeq` 必须跟着动：用户连按两次回车想重搜，但 `setFindQuery` 传同一个值
+   * 不会引起重渲染，effect 也就不会重跑 —— 计数器就是用来捅这一下的。
+   */
+  const submitFind = useCallback(() => {
+    const q = findText.trim()
+    if (!q) return
+    setFindQuery(q)
+    setFindSeq((n) => n + 1)
+  }, [findText])
+
+  /*
+   * 离开搜索就让还在跑的那一轮停手。
+   *
+   * 以前这里还兼着「擦掉书页上的搜索高亮」—— 那时高亮是借 foliate 的手画上去的，
+   * 人走了会一直挂在书上。现在搜索是我们自己实现的，一个批注都没往书里加，
+   * 所以只剩「停手」这一件事。
+   */
+  useEffect(() => {
+    if (drawer !== 'find') nav?.clearSearch?.()
+  }, [drawer, nav])
+
   // ---- 键盘 ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
+      // Ctrl/Cmd+F 接管成「搜这本书」。不接管的话 WebView 会弹它自带的页内查找，
+      // 而那个找的是宿主 DOM —— 正文在 iframe 里，它永远数出 0 个结果。
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        if (nav?.searchBook) {
+          e.preventDefault()
+          setDrawer('find')
+        }
+        return
+      }
       if (e.key === 'Escape') {
         if (drawer) setDrawer(null)
         else close()
@@ -491,7 +674,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [turn, drawer, close])
+  }, [turn, drawer, close, nav])
 
   // ---- 沉浸：只有指针进到窗口顶端才唤出，下移或离开窗口才收起 ----
   const showChrome = useCallback(() => {
@@ -770,6 +953,32 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   // 抽屉开着时标题栏必须常驻，否则一移开鼠标就没法关掉它
   const chromeOn = chrome || drawer !== null
 
+  // 结果太多就不全渲染：搜「的」这种字能出上千条，几千个 DOM 节点会让面板直接卡住，
+  // 而且那种结果本来也不是给人一条条看的 —— 该做的是把关键词写具体。
+  const shownHits = hits.length > FIND_LIMIT ? hits.slice(0, FIND_LIMIT) : hits
+
+  /**
+   * 输入框里的词，和正在显示的结果对不上 —— 也就是用户改了字但还没按回车。
+   * 这时候列表里还是上一轮的结果，得说一句，否则他会以为搜索坏了。
+   */
+  const findDirty = findText.trim() !== findQuery
+
+  /** 搜索面板顶上那句状态。写成 if 链而不是嵌套三元 —— 五种情况套起来已经读不懂了 */
+  let findStat: string
+  if (finding)
+    findStat = findProg
+      ? `正在搜索… 已找到 ${hits.length} 条（${findProg.done}/${findProg.total} 节）`
+      : `正在搜索…`
+  else if (!findQuery) findStat = '输入字词后按回车，书里每一处都会列出来'
+  else if (findDirty) findStat = `下面是「${findQuery}」的结果 · 按回车搜新的字词`
+  // 搜索到上限就自己停手（不再往下搜），所以这里说的是「到上限了」，
+  // 而不是 foliate 那版的「共 N 条，只列出前 M 条」—— 那个数我们已经不数了，
+  // 数它要把整本书搜完，而结果早就不给人一条条看了。
+  else if (hits.length >= FIND_LIMIT)
+    findStat = `已到 ${FIND_LIMIT} 条上限 —— 把关键词写具体些`
+  else if (hits.length) findStat = `${hits.length} 条结果`
+  else findStat = `没有找到「${findQuery}」`
+
   return (
     <div className="reader" data-chrome={chromeOn ? 'on' : 'off'} data-tour={tourOn ? 'on' : 'off'}>
       <TitleBar
@@ -777,13 +986,42 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         hidden={!chromeOn}
         center={title}
         left={
-          <button className="tb-btn" onClick={close} title="返回书库（Esc）">
-            <ChevronLeft />
-            书库
-          </button>
+          <>
+            <button className="tb-btn" onClick={close} title="返回书库（Esc）">
+              <ChevronLeft />
+              书库
+            </button>
+            {/* 「我的排版」放在这儿（书库之后），因为它是个**当前状态开关**，
+                不是「打开某个面板」—— 右侧那一排全是面板入口，混进去容易点错。
+                按钮上写的是**当前生效**的那一方，与「双页/单页」同一个套路：
+                精排过的书（诗集、图文、有版式设计的）想还原作者意图就切「原书排版」，
+                扫出来的粗糙 EPUB 留着「我的排版」。 */}
+            <button
+              className="tb-btn"
+              data-on={prefs.bookStyle}
+              title={
+                prefs.bookStyle
+                  ? '现在用电子书自带的字号/行距/字体，点一下换回你自己调的'
+                  : '现在用你调的字号/行距/字体，点一下换回电子书自带的'
+              }
+              onClick={() => update({ bookStyle: !prefs.bookStyle })}
+            >
+              {prefs.bookStyle ? '原书排版' : '我的排版'}
+            </button>
+          </>
         }
         right={
           <>
+            <button
+              className="tb-btn tb-icon-btn"
+              data-on={drawer === 'find'}
+              disabled={!nav?.searchBook}
+              title={nav?.searchBook ? '搜索这本书的正文（Ctrl+F）' : '这个格式还不支持搜索正文'}
+              aria-label="搜索正文"
+              onClick={() => setDrawer(drawer === 'find' ? null : 'find')}
+            >
+              <IconSearch />
+            </button>
             <button
               className="tb-btn"
               data-on={drawer === 'toc'}
@@ -824,21 +1062,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
               {prefs.spread ? '双页' : '单页'}
             </button>
-            {/* 一眼看出「现在用的是谁的排版」，所以按钮上写的是**当前生效**的那一方，
-                与旁边的「双页/单页」同一个套路。精排过的书（诗集、图文、有版式设计的）
-                想还原作者意图就切「原书排版」；扫出来的粗糙 EPUB 留着「我的排版」。 */}
-            <button
-              className="tb-btn"
-              data-on={prefs.bookStyle}
-              title={
-                prefs.bookStyle
-                  ? '现在用电子书自带的字号/行距/字体，点一下换回你自己调的'
-                  : '现在用你调的字号/行距/字体，点一下换回电子书自带的'
-              }
-              onClick={() => update({ bookStyle: !prefs.bookStyle })}
-            >
-              {prefs.bookStyle ? '原书排版' : '我的排版'}
-            </button>
+            {/* 「原书排版 / 我的排版」搬到左边「书库」后面了，理由见那边 */}
             <button
               className="tb-btn"
               data-on={drawer === 'settings'}
@@ -1122,13 +1346,9 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 而关抽屉靠的是再点一次顶栏的「排版 / 目录 / 书签」，并不缺入口。 */}
             <div className="drawer-head">
               <span>
-                {drawer === 'toc'
-                  ? '目录'
-                  : drawer === 'marks'
-                    ? '书签'
-                    : drawer === 'notes'
-                      ? `笔记与高亮（${notes.length}）`
-                      : '排版'}
+                {drawer === 'notes'
+                  ? `笔记与高亮（${notes.length}）`
+                  : DRAWER_TITLE[drawer]}
               </span>
             </div>
             <div className="drawer-body">
@@ -1206,6 +1426,84 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                     </div>
                   ))
                 ))}
+
+              {drawer === 'find' && (
+                <>
+                  <div className="find-bar">
+                    <input
+                      className="find-input"
+                      type="search"
+                      autoFocus
+                      placeholder="输入字词，按回车搜索"
+                      value={findText}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        setFindText(v)
+                        // 清空输入框 = 撤销这次搜索，不用再按一次回车 ——
+                        // 「把字删光」在任何搜索框里都是「我不要了」的意思
+                        if (!v.trim()) setFindQuery('')
+                      }}
+                      onCompositionStart={() => {
+                        composing.current = true
+                      }}
+                      onCompositionEnd={() => {
+                        composing.current = false
+                        composeEndAt.current = Date.now()
+                      }}
+                      onKeyDown={(e) => {
+                        // 输入框里的 Esc 直接关掉整个搜索 ——
+                        // 面板里没有更深的层级可退，先「退出输入框」是多余的一步
+                        if (e.key === 'Escape') {
+                          setDrawer(null)
+                          return
+                        }
+                        if (e.key !== 'Enter') return
+                        // 回车才开搜 —— 这就是这次改动的全部要点。边打边搜要在中途
+                        // 白搜好几遍（每遍都是逐节解压 + 建文档 + 跑匹配），
+                        // 用户感觉到的就是打字卡，而真正想要的那轮还得等他停手。
+                        //
+                        // 下面两道都是「选词上屏 ≠ 提交」的防护。中文输入法敲完拼音
+                        // 按回车是选词，不是搜索；不看这两道，刚打完一个词的拼音
+                        // 就会把全书搜一遍。
+                        if (e.nativeEvent.isComposing || composing.current) return
+                        if (Date.now() - composeEndAt.current < 150) return
+                        e.preventDefault()
+                        submitFind()
+                      }}
+                    />
+                    <button
+                      className="find-go"
+                      onClick={submitFind}
+                      disabled={!findText.trim() || finding}
+                      title="开始搜索（回车）"
+                    >
+                      <IconSearch />
+                    </button>
+                  </div>
+                  <p className="find-stat">{findStat}</p>
+                  {shownHits.map((hit, i) => (
+                    <button
+                      key={`${hit.cfi}-${i}`}
+                      className="find-hit"
+                      data-on={lastHit === hit.cfi}
+                      onClick={() => {
+                        // ⚠️ 点结果**不关抽屉**。目录/书签那边点一下就关，
+                        // 但搜索是一批结果挨个跳过去看，关掉就得重输关键词、
+                        // 再等一遍全书扫描 —— 那是这个功能最常用的操作路径。
+                        setLastHit(hit.cfi)
+                        nav?.goTo(hit.cfi)
+                      }}
+                    >
+                      {hit.chapter && <span className="find-chapter">{hit.chapter}</span>}
+                      {/* 标词用的是 `findQuery` 而不是输入框里的字：列表里这些结果
+                          属于已提交的那个词，拿正在打的新字去标会标错位置 */}
+                      <span className="find-excerpt">
+                        {markHit(hit.excerpt, findQuery)}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
 
               {drawer === 'settings' && (
                 <div className="group">

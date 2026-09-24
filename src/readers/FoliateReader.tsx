@@ -3,7 +3,8 @@ import { Overlayer } from 'foliate-js/overlayer.js'
 import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
-import type { PaintItem, ReaderProps, SelectionAnchor, TocItem } from './types'
+import { searchBookText } from './foliateSearch'
+import type { PaintItem, ReaderProps, SearchHit, SelectionAnchor, TocItem } from './types'
 
 /**
  * foliate 引擎的阅读器。不只是 EPUB —— foliate 自己就带 MOBI/KF8/FB2/CBZ 解析，
@@ -74,6 +75,14 @@ export default function FoliateReader({
   const paintItems = useRef<PaintItem[]>([])
   /** 最近一次 relocate 给出的章节名与全书位置 —— 划词存批注时要用 */
   const where = useRef<{ chapter: string | null; percent: number }>({ chapter: null, percent: 0 })
+  /**
+   * 搜索的轮次号。每发起一次搜索就自增，循环里比对 —— 不等的人自己退场。
+   *
+   * 没有这个的话，用户在搜索途中改关键词或关掉面板，**上一次那个还没跑完的
+   * generator 会继续往下搜并继续吐结果**，把新一轮的结果搅乱。
+   * foliate 的 search 没有 abort 的口子，只能在消费端放弃。
+   */
+  const findToken = useRef(0)
 
   /**
    * 把批注重画一遍。
@@ -139,6 +148,40 @@ export default function FoliateReader({
     }
     return null
   }, [])
+
+  /**
+   * 搜这本书的正文，**边搜边吐**。
+   *
+   * 用回调而不是「返回一个大数组」：一本 EPUB 要逐节解压、建文档、跑匹配，
+   * 全部搜完可能要好几秒。等它搜完才显示第一批结果，用户会以为卡死了。
+   *
+   * 实现在 `./foliateSearch` —— 自己串 foliate 的公开模块，**不用它自带的
+   * `view.search()`**。那个方法有两个坑（2026-09-24 实测白屏 + 卡死）：每命中一批
+   * 就往书里挂一条高亮批注（搜常用字上千次重绘），以及读目录进度时漏了可选链、
+   * view 一关就抛异常且没人接。详细账记在 foliateSearch.ts 头部。
+   *
+   * `alive` 这一关同时管三件事：换了关键词、面板关了、**以及 view 已经不是当前这个**
+   * （切书、退出阅读页）—— 最后一种正是「搜索继续跑在已关闭的 view 上」的根因。
+   */
+  const searchBook = useCallback(
+    async (
+      query: string,
+      onHits: (hits: SearchHit[]) => void,
+      onProgress?: (done: number, total: number) => void,
+    ) => {
+      const view = viewRef.current
+      if (!view || !query.trim()) return 0
+      const token = ++findToken.current
+      return searchBookText({
+        view,
+        query,
+        onHits,
+        onProgress,
+        alive: () => findToken.current === token && viewRef.current === view,
+      })
+    },
+    [],
+  )
 
   /**
    * 把书页 iframe 里的按键转回宿主。
@@ -324,6 +367,16 @@ export default function FoliateReader({
               ;(content.doc as Document | undefined)?.getSelection?.()?.removeAllRanges()
             }
           },
+          searchBook,
+          // 只作废还没跑完的那一轮搜索 —— 我们自己实现的搜索没有往书里加任何高亮层，
+          // 所以没有要擦的东西。
+          //
+          // ⚠️ **不要改回 `view.clearSearch()`**：它内部对每一条搜索结果调
+          // `deleteAnnotation` → `addAnnotation`，而那条路上读目录进度同样漏了
+          // 可选链（view.js:383）。view 一旦关掉就是和 `search()` 一模一样的崩溃。
+          clearSearch: () => {
+            findToken.current++
+          },
         })
         setReady(true)
       } catch (e) {
@@ -333,6 +386,9 @@ export default function FoliateReader({
 
     return () => {
       cancelled = true
+      // 正在跑的那一轮搜索必须先作废：否则它会继续逐节往下搜，而 view 紧接着就要
+      // 被 close() 掉 —— 「搜到一半切书 / 退出阅读页 → 白屏」就是这么来的。
+      findToken.current++
       try {
         view?.close()
       } catch {
@@ -341,7 +397,17 @@ export default function FoliateReader({
       host.innerHTML = ''
       viewRef.current = null
     }
-  }, [book.id, book.title, applyTypography, hookKeys, hookSelection, repaint, selectionAnchor, paintAnnotations])
+  }, [
+    book.id,
+    book.title,
+    applyTypography,
+    hookKeys,
+    hookSelection,
+    repaint,
+    selectionAnchor,
+    paintAnnotations,
+    searchBook,
+  ])
 
   useEffect(() => {
     if (ready) applyTypography()
