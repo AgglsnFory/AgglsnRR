@@ -128,7 +128,7 @@ async function main() {
   stage.style.setProperty('--tap-w', `${tapW}px`)
   // 热区/指引的位置偏移，真机由 ReaderView 注入；满宽档为 0
   stage.style.setProperty('--page-x', `${Math.max(0, Math.round((stageW - frame.frameW) / 2))}px`)
-  stage.style.setProperty('--flip-ms', '230ms')
+  stage.style.setProperty('--flip-ms', '340ms')
   // 顶部光学补偿也要跟真机一致，否则量到的上下留白不是用户看到的那个
   const topPad = opticalTopPad(prefs.fontSize)
   stage.style.setProperty('--page-top-pad', `${topPad}px`)

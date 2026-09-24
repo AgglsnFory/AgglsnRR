@@ -25,6 +25,16 @@ export interface Prefs {
   align: 'justify' | 'left'
   indent: number
   readerMode: ReaderMode
+  /**
+   * 分页模式下翻页是否播放滑动动画。默认开。
+   *
+   * ⚠️ 这个开关**故意不跟随系统**的「减少动态效果」（Windows 辅助功能 /
+   * macOS 辅助功能里的动效开关）：本应用里的翻页动画是**功能本身**的一部分
+   * （它承担「旧页滑走 → 新页露出」的过渡，没有它换页会硬跳），
+   * 而不是装饰性的点缀。系统那个开关是给全平台通用的过渡效果准备的，
+   * 拿它来砍掉阅读器的核心观感并不合适 —— 要不要播，由用户在这里说了算。
+   */
+  pageAnim: boolean
   /** 分页模式下是否双页对开（窗口太窄会自动降级为单页） */
   spread: boolean
   /**
@@ -64,6 +74,7 @@ export const DEFAULT_PREFS: Prefs = {
   align: 'justify',
   indent: 2,
   readerMode: 'paginated',
+  pageAnim: true,
   spread: true,
   // 默认满宽 —— 与加这个档位之前的行为完全一致，不给老用户惊喜
   measure: 'full',

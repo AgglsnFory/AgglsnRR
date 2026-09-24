@@ -61,6 +61,30 @@ export default function FoliateReader({
   const cbRef = useRef({ onProgress, onReady, onToc })
   cbRef.current = { onProgress, onReady, onToc }
 
+  /** 已经挂过转发器的书页 document（每翻一章就换一份，靠 load 事件续挂） */
+  const hookedDocs = useRef(new WeakSet<Document>())
+
+  /**
+   * 把书页 iframe 里的按键转回宿主。
+   *
+   * 书页在 iframe 里，**键事件不会冒泡到宿主 window** —— ReaderView 那个唯一的
+   * keydown 监听器收不到它，于是「刚打开书，方向盘/空格不能翻页；先用鼠标点一下
+   * 左右边缘就可以」：边缘热区是宿主的元素，点它才把焦点带回宿主文档。
+   *
+   * 挂载点用 foliate 自己的 `load` 事件（每章一份新 document），再补一次
+   * getContents() 兜住「监听器装上之前首页已经加载完」那把空档。
+   * 只在翻页模式转发：滚动模式里书页自己就能滚，转发会变成双倍滚动。
+   */
+  const hookKeys = useCallback((doc: Document | null | undefined) => {
+    if (!doc || hookedDocs.current.has(doc)) return
+    hookedDocs.current.add(doc)
+    doc.addEventListener('keydown', (e) => {
+      if (prefsRef.current.readerMode !== 'paginated') return
+      // 原样重发到宿主窗口：宿主只有一个监听器，焦点在哪一边都能管
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: e.key }))
+    })
+  }, [])
+
   /** 把主题与排版参数注进书页。foliate 唯一的口子是 renderer.setStyles()。 */
   const applyTypography = useCallback(() => {
     applyFoliateLayout(viewRef.current?.renderer, prefsRef.current, frameRef.current)
@@ -107,12 +131,27 @@ export default function FoliateReader({
         await view.init(initial.current ? { lastLocation: initial.current } : {})
         if (cancelled) return
 
+        // 键盘转发：先补挂当前这一页，再跟着后续每次章节加载续挂
+        view.renderer?.addEventListener('load', (e: any) => hookKeys(e.detail?.doc))
+        for (const c of view.renderer?.getContents?.() ?? []) hookKeys(c.doc)
+
         applyTypography()
         cbRef.current.onToc(flattenToc(view.book?.toc))
         cbRef.current.onReady({
           next: () => void view.next(),
           prev: () => void view.prev(),
           goTo: (locator: string) => void view.goTo(locator),
+          // 正文 iframe：翻页时要把「当前这一页」复印到那张纸上。
+          //
+          // ⚠️ 不要用 `view.renderer.document` —— 那个 `document` 属于 paginator 内部的
+          // `class View`（paginator.js:200），renderer 本身是 `<foliate-paginator>`（:416），
+          // **没有这个属性**。表达式恒为 undefined → pageFrame() 恒为 null →
+          // PageMirror.sync() 第一句就 return，复印件一次都没成功过，纸上永远是空白。
+          // foliate 真正对外暴露正文文档的是 getContents()，与上面 hookKeys 同一来源。
+          pageFrame: () => {
+            const doc = view?.renderer?.getContents?.()?.[0]?.doc as Document | undefined
+            return (doc?.defaultView?.frameElement ?? null) as HTMLIFrameElement | null
+          },
         })
         setReady(true)
       } catch (e) {
@@ -130,7 +169,7 @@ export default function FoliateReader({
       host.innerHTML = ''
       viewRef.current = null
     }
-  }, [book.id, book.title, applyTypography])
+  }, [book.id, book.title, applyTypography, hookKeys])
 
   useEffect(() => {
     if (ready) applyTypography()

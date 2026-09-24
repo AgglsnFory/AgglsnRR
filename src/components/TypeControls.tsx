@@ -142,11 +142,11 @@ function CustomColors() {
           />
         </div>
         <button
-          className="ink-auto"
+          className="switch"
           data-on={prefs.inkAuto}
           onClick={() => update({ inkAuto: !prefs.inkAuto })}
         >
-          <span className="ink-auto-dot" aria-hidden />
+          <span className="switch-dot" aria-hidden />
           自动配字色
           <em>{prefs.inkAuto ? '跟着纸色走' : '已手动'}</em>
         </button>
@@ -294,6 +294,27 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
           </button>
         </div>
       </div>
+
+      {prefs.readerMode === 'paginated' && (
+        <div className="field">
+          <label>翻页动画</label>
+          <button
+            className="switch"
+            data-on={prefs.pageAnim}
+            onClick={() => update({ pageAnim: !prefs.pageAnim })}
+          >
+            <span className="switch-dot" aria-hidden />
+            横向滑动
+            <em>{prefs.pageAnim ? '滑走旧页' : '直接跳页'}</em>
+          </button>
+          {/*
+            这里**不读**系统的「减少动态效果」。系统那个开关管的是全平台的通用过渡，
+            拿它决定阅读器的翻页观感并不合适 —— 而且它是静默生效的，
+            开着系统开关的人只会以为"这功能没做出来"。
+            要不要播，由这个开关说了算。
+          */}
+        </div>
+      )}
 
       <div className="field">
         <label>字体</label>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>翻页复印件对齐验证 · 书架</title>
+    <style>
+      /* 仅样张用：把舞台摆成阅读器里那几个盒子的真实尺寸与关系。
+         书页样式、.flip / .flip-page 全都来自真品 src/styles.css（main.ts 里引入）。 */
+      body {
+        margin: 0;
+        font: 12px/1.6 ui-monospace, monospace;
+      }
+      #frame {
+        width: 1200px;
+        height: 600px;
+        overflow: hidden;
+        background: #fbf9f4;
+      }
+      .reader-host {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        overflow: hidden;
+      }
+      /* 复刻 foliate 的 #container：整条分栏靠在它上面 scrollLeft 移动 */
+      #container {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+      }
+      /* 复刻 foliate 的 #view.element：宽度 = 全部分栏的宽度 */
+      #strip {
+        width: 25200px;
+        height: 100%;
+      }
+      #strip > iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+      }
+      #probe {
+        margin: 16px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="book-frame" id="frame">
+      <div class="reader-host" id="host">
+        <div id="container">
+          <div id="strip"></div>
+        </div>
+      </div>
+    </div>
+    <pre id="probe"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

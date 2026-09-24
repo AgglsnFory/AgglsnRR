@@ -890,136 +890,90 @@ select {
   overflow: hidden;
 }
 
-/* 只在翻页那一刻开 3D 透视。常驻会把正文也推进合成层，字可能发虚 */
-.book-frame[data-flipping='true'] {
-  perspective: 2400px;
-}
+/* ---------- 翻页：横向滑动 ----------
+   PageMirror 把「当前这一幅」抄一份铺在原位，然后整幅滑出；
+   新的一幅是随着它让开的空间**露**出来的 —— 底下的 iframe 一动不动，
+   动的只有盖在上面这一层（所以不叫"新内容滑进来"，是"旧内容滑走"）。
 
-/* ---------- 翻页：一张纸在 3D 里绕轴翻过去 ----------
-   刻意**不用**横向平移。平移是幻灯片；翻书是「纸立起来 → 转过去 → 落下」，
-   中途看得见厚度、折缝阴影和纸的透光。
+   换页仍发生在 t=0（go() 与盖纸同一帧），于是全程：
+   露出来的永远是新的、滑走的永远是旧的 —— 不存在"空白页"的窗口。
 
-   几何：双页时翻的是右半页，轴在它的左缘（正是书脊）；
-        单页时翻整页，下一页绕左缘转走、上一页绕右缘倒回来。
-   换页发生在纸转到侧面的那一刻（rotateY = ±90°，投影宽度为零），
-   所以内容切换本身看不见 —— 这是整个动画能成立的关键。 */
+   原 3D 版的 perspective 一并去掉：那层透视会把正文也推进合成层、
+   有让字发虚的风险，而平动根本不需要它。
+
+   几何：封面 = **整张纸**（`inset: 0`），所以双页时两页一起滑 ——
+   早先只盖住被翻的那半页，另半页就挡不住、在 t=0 抢先换新，看着像"只有一页在动"。 */
 
 .flip {
   position: absolute;
+  left: 0;
+  right: 0;
   top: 0;
   bottom: 0;
   z-index: 6;
   pointer-events: none;
-  transform: rotateY(0deg);
-  will-change: transform, opacity;
+  transform: translateX(0);
+  /* 复印件比纸宽得多（它是整条分栏），必须裁到纸面上 */
+  overflow: hidden;
 }
 
+/* 只在翻页那一刻提升合成层：常驻会把里面的复印件一起推进合成层，白占一份显存 */
+.flip[data-idle='false'] {
+  will-change: transform;
+}
+
+/* 复印件槽位：与纸同框。PageMirror 每次翻页前按它的矩形算出复印件的位置，
+   偏移是**负的**（分栏的滚动量就在里面），所以这里不需要 overflow 之外的任何处理。 */
+.flip-page {
+  position: absolute;
+  inset: 0;
+}
+
+.flip-page > iframe {
+  position: absolute;
+  display: block;
+  border: 0;
+  /* left/top/width/height 全由 PageMirror 注入 */
+}
+
+/* 滑动方向：next 的整幅向**左**退场，新的一幅自右缘露出来；prev 镜像过来。
+   100% = 纸自己的宽度（双页时含左右两半），所以两个方向都是"整幅走完"。 */
 .flip[data-dir='next'] {
-  --flip-sign: -1;
+  --flip-shift: -100%;
 }
 
 .flip[data-dir='prev'] {
-  --flip-sign: 1;
+  --flip-shift: 100%;
 }
 
-.flip[data-halves='2'][data-dir='next'] {
-  left: 50%;
-  right: 0;
-  transform-origin: left center;
-}
-
-.flip[data-halves='2'][data-dir='prev'] {
-  left: 0;
-  right: 50%;
-  transform-origin: right center;
-}
-
-.flip[data-halves='1'][data-dir='next'] {
-  left: 0;
-  right: 0;
-  transform-origin: left center;
-}
-
-.flip[data-halves='1'][data-dir='prev'] {
-  left: 0;
-  right: 0;
-  transform-origin: right center;
-}
-
-.flip[data-phase='1'],
-.flip[data-phase='2'] {
-  transition: transform var(--flip-ms, 230ms) cubic-bezier(0.4, 0.02, 0.6, 0.98);
-}
-
+/* 一段滑完。曲线收在 **0 斜率**（easeOut）—— 起手利落，越接近到位越慢，
+   最后那截"慢慢滑进去"就是这次要的手感。
+   时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。 */
 .flip[data-phase='1'] {
-  transform: rotateY(calc(var(--flip-sign) * 90deg));
+  transform: translateX(var(--flip-shift));
+  transition: transform var(--flip-ms, 340ms) cubic-bezier(0.22, 0.61, 0.36, 1);
 }
-
-.flip[data-phase='2'] {
-  transform: rotateY(calc(var(--flip-sign) * 180deg));
-}
-
-/* 正反面**不做**翻牌卡片那套（背面 rotateY(180deg) + backface-visibility: hidden）。
-   实测在 `preserve-3d` + `will-change` 下这套会失效：背面在父级转到 -125° 时
-   被整个剔除、一帧都不画（sRGB 层面量过：背面改成纯红，红像素占比 0.0%）。
-   反正正反面是**按相位轮流出现**的，背面没有必要反向旋转 ——
-   两个同向的平面层，每帧只让一个可见，既确定又省事。
-   交接点用 visibility 瞬时切换，而它正好落在纸侧对人（±90°）的一瞬，
-   那时投影宽度为零，切换本身看不见。
-
-   .flip 也不再需要 preserve-3d：两个面都是平的，让它们先合成进 .flip 的平面、
-   再由父级的 perspective 统一投影，结果反而更像一张刚体纸。 */
 
 .flip-face {
   position: absolute;
   inset: 0;
 }
 
-/* 正面（扬起的这一面）：一整张不透明纸 + 靠轴一侧的折缝影。
-   折缝影是「纸立起来了」最重要的线索 —— 没有它，转动看着像色块在飘。 */
+/* 滑走的这一层**必须完全不透明** —— 它挡着的正是"要翻走的那一页"，
+   一透就把底下的新页泄出来，滑动就变成"内容闪一下换掉"。
+   正面就是一块纸色，不留装饰：平动没有折缝、也没有"纸被自己角度挡光"，
+   原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。 */
 .flip-front {
   visibility: visible;
-  background:
-    linear-gradient(90deg, var(--spine-ink), transparent 30%),
-    linear-gradient(14deg, color-mix(in srgb, var(--reader-fg) 4%, transparent), transparent 48%),
-    var(--reader-bg);
+  background: var(--reader-bg);
 }
 
-.flip[data-dir='prev'] .flip-front {
-  background:
-    linear-gradient(270deg, var(--spine-ink), transparent 30%),
-    linear-gradient(-14deg, color-mix(in srgb, var(--reader-fg) 4%, transparent), transparent 48%),
-    var(--reader-bg);
-}
-
-/* 背面（落下后朝人这一面）：几乎是纸，只透一点点 ——
-   读起来是「纸压下来，底下的字隐隐透出来」。
-   淡出挂在背面自己身上、**不挂容器**：容器一旦带 opacity，整层连同变换会被
-   压进一个合成层，叠加结果就不受控了（实测：容器带 opacity 时这块纸变成完全不透明）。 */
-.flip-back {
+/* 静止：整张纸收起来。纸是常驻挂载的（复印件的容器必须稳定，见 ReaderView），
+   所以「不在翻页」这件事得靠这个属性表达。
+   ⚠️ 收的是**面**而不是 .flip 自己：visibility 可以被后代重新打开，
+   而 .flip-front 上本来就写着 visibility: visible —— 收父级会被子级顶回来。 */
+.flip[data-idle='true'] .flip-face {
   visibility: hidden;
-  opacity: 1;
-  background:
-    linear-gradient(90deg, var(--spine-ink), transparent 30%),
-    color-mix(in srgb, var(--reader-bg) 78%, transparent);
-}
-
-.flip[data-dir='prev'] .flip-back {
-  background:
-    linear-gradient(270deg, var(--spine-ink), transparent 30%),
-    color-mix(in srgb, var(--reader-bg) 78%, transparent);
-}
-
-/* 90° 那一瞬交接正反面：投影宽度为零，切换看不见。
-   背面随即开始淡出，于是「纸压下来 → 底下的字浮上来」是连续的，不会啪一下换页。 */
-.flip[data-phase='2'] .flip-front {
-  visibility: hidden;
-}
-
-.flip[data-phase='2'] .flip-back {
-  visibility: visible;
-  opacity: 0;
-  transition: opacity 120ms ease 110ms;
 }
 
 /* 中缝：左右对称的柔光 + 一条发丝线。纸张就是在中间「卷」下去的。
@@ -1836,7 +1790,7 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-.ink-auto {
+.switch {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1851,14 +1805,14 @@ select {
   text-align: left;
 }
 
-.ink-auto em {
+.switch em {
   margin-left: auto;
   font-style: normal;
   font-size: 11.5px;
   color: var(--fg-faint);
 }
 
-.ink-auto-dot {
+.switch-dot {
   position: relative;
   width: 26px;
   height: 15px;
@@ -1868,7 +1822,7 @@ select {
   transition: background 0.16s ease;
 }
 
-.ink-auto-dot::after {
+.switch-dot::after {
   content: '';
   position: absolute;
   top: 1.5px;
@@ -1881,15 +1835,15 @@ select {
   transition: transform 0.16s ease;
 }
 
-.ink-auto[data-on='true'] {
+.switch[data-on='true'] {
   border-color: var(--accent);
 }
 
-.ink-auto[data-on='true'] .ink-auto-dot {
+.switch[data-on='true'] .switch-dot {
   background: var(--accent);
 }
 
-.ink-auto[data-on='true'] .ink-auto-dot::after {
+.switch[data-on='true'] .switch-dot::after {
   transform: translateX(11px);
   background: #fff;
 }

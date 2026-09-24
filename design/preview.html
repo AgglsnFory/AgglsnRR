@@ -120,10 +120,10 @@
         hanging-punctuation: allow-end;
       }
       /* 阅读区的注入件（真机上由 ReaderView 用行内样式注入）：
-         热区宽度取自几何 outerPad，翻页时长与 FLIP_MS 一致 */
+         热区宽度取自几何 outerPad，滑动时长与 FLIP_MS 一致 */
       .win .reader-stage {
         --tap-w: 84px;
-        --flip-ms: 230ms;
+        --flip-ms: 340ms;
       }
       /* 翻页定格帧：把纸停在扬起 / 落下的相位上，静态样张也能审动画造型 */
       .flip[data-frozen] {
@@ -738,8 +738,8 @@
                           <code>#443E2E</code>
                         </label>
                       </div>
-                      <button class="ink-auto" data-on="true">
-                        <span class="ink-auto-dot" aria-hidden></span>
+                      <button class="switch" data-on="true">
+                        <span class="switch-dot" aria-hidden></span>
                         自动配字色
                         <em>跟着纸色走</em>
                       </button>

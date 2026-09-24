@@ -6,6 +6,7 @@ import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad } from '../readers/bookFrame'
+import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
@@ -40,8 +41,9 @@ type FlipDir = 'next' | 'prev'
 const CHROME_HOTZONE = 64
 /** 离开热区后再留这么久才收起。留一点缓冲，否则从顶端往下扫会「刚露头就没了」 */
 const CHROME_LINGER = 420
-/** 翻页动画半程时长（扬起一次 + 落下一次）。要跟 CSS 的 --flip-ms 一致 */
-const FLIP_MS = 230
+/** 横向滑动一次走完的时长。要跟 CSS 的 --flip-ms 一致（那边只有兜底值）。
+    缓动在 CSS 里，是收在 0 斜率的 easeOut —— 起手利落、越接近到位越慢。 */
+const FLIP_MS = 340
 /** 首次进入的翻页指引停留多久，之后自己淡去 */
 const TOUR_MS = 10000
 
@@ -110,7 +112,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   /** 首次进入的翻页指引 */
   const [tourOn, setTourOn] = useState(true)
   /** 翻页动画。phase 0=刚插入 1=扬起 2=落下；null = 静止 */
-  const [flip, setFlip] = useState<{ dir: FlipDir; phase: 0 | 1 | 2 } | null>(null)
+  const [flip, setFlip] = useState<{ dir: FlipDir; phase: 0 | 1 } | null>(null)
   const [stageW, setStageW] = useState(0)
   /** 转换重试计数：改它就重跑 prepare 的 effect */
   const [prepTry, setPrepTry] = useState(0)
@@ -119,12 +121,14 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   )
 
   const stageRef = useRef<HTMLDivElement>(null)
+  /** 纸上放复印件的那块（.flip-page）。页码同步以它为基准 */
+  const flipPageRef = useRef<HTMLSpanElement>(null)
+  const pageMirror = useRef(new PageMirror())
   const latest = useRef({ locator: book.locator ?? '', percent: book.percent || 0 })
   const saveTimer = useRef<number | null>(null)
   const hideTimer = useRef<number | null>(null)
   const flipTimer = useRef<number | null>(null)
   const flipping = useRef(false)
-  const reduceMotion = useRef(false)
 
   useEffect(() => {
     api
@@ -247,40 +251,32 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     onClose()
   }, [flush, onClose])
 
-  // ---- 系统「减少动态效果」：尊重它，别硬播动画 ----
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    reduceMotion.current = mq.matches
-    const onChange = () => {
-      reduceMotion.current = mq.matches
-    }
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-
   /**
-   * 翻页：一张纸在 3D 里绕书脊（双页）或绕左/右缘（单页）翻过去。
+   * 翻页：整幅**复印件**横向滑出，新的一幅从对侧露出来。
    *
-   * **换页的时机是关键：在动画的第 0 帧，而不是转到侧面时。**
-   * 纸先在 t=0 盖上「要翻走的那半页」（不透明），同一帧里真正 next()，
-   * 于是新页是从纸底下被逐段揭出来的 —— 这正是真书翻页的样子。
+   * **换页的时机是关键：在动画的第 0 帧。**
+   * 纸先在 t=0 盖上「当前这一幅」（不透明），同一帧里真正 next()，
+   * 于是滑动全程：滑走的永远是旧内容、露出来的永远是新的 —— 一次空白都不会有。
    *
-   * 一开始我把换页放在纸转到侧面的那一刻（rotateY=±90°，投影为零宽），
-   * 想法是「看不见切换」。实测推翻了：纸是从书脊向外收窄的，它让出来的
-   * 是**外侧**那块，所以 0→90° 一路露出的都是**旧右页**，到 90° 整半页
-   * 才硬跳成新页。副作用比原问题更大。
+   * 纸是**整幅**的（双页时两页一起走）。早先只盖住被翻的那半页，另半页就在 t=0
+   * 抢先换成新内容，看着像"只有一页在动"；整幅覆盖之后这个破绽没有了。
    *
-   * 已知取舍：换页是整幅同时换的（实测步长正好 2 栏），所以左侧那半页的
-   * 换新发生在 t=0（点下去的那一瞬），而不是随纸落下。没有快照就挡不住它；
-   * 但被翻动的右页全程正确 —— 那是眼睛跟着走的地方。
+   * 方向：next 整幅向左退场（新的自右缘露出来），prev 镜像。
+   *
+   * ⚠️ 是否播动画**只看 prefs.pageAnim，不看系统偏好**。
+   * 这里原先读 `matchMedia('(prefers-reduced-motion: reduce)')` 并在系统开了
+   * 「减少动态效果」时直接跳页 —— 结果是：系统那个开关开着的人**永远看不到翻页动画**，
+   * 而且因为它是静默生效的，看起来就像"这个功能根本没做出来"。
+   * 系统开关管的是全平台的通用过渡，不该替用户决定阅读器的核心观感；
+   * 要不要播，交给设置里的开关。
    */
   const turn = useCallback(
     (dir: FlipDir) => {
       if (!nav) return
       const go = () => (dir === 'next' ? nav.next() : nav.prev())
 
-      // 滚动模式没有「页」可翻；系统要求减少动效也直接跳，别硬演
-      if (prefs.readerMode !== 'paginated' || reduceMotion.current) {
+      // 滚动模式没有「页」可翻；动画开关关掉时直接跳页
+      if (prefs.readerMode !== 'paginated' || !prefs.pageAnim) {
         go()
         return
       }
@@ -288,27 +284,29 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       flipping.current = true
       setTourOn(false) // 已经会翻了，不用再教
 
-      // flushSync：必须让这张纸**先真的进 DOM**，再换页。
-      // 否则换页和插入可能落在两次绘制里，那半页会先闪一下新内容。
+      // 复印「要翻走的那一页」贴到纸上。必须在 go() **之前**：
+      // go() 一执行，那一页在文档里就不存在了，只能提前留一份。
+      // （拿不到正文 iframe 时它什么都不做，纸上就还是原来那张没有内容的白纸。）
+      pageMirror.current.sync(flipPageRef.current, nav.pageFrame?.() ?? null)
+
+      // flushSync：必须让这张纸**先真的画出来**，再换页。
+      // 否则盖纸与新内容可能落在两次绘制里，那半页会先闪一下新内容。
       flushSync(() => setFlip({ dir, phase: 0 }))
       go()
 
-      // 双 rAF：等盖纸这一帧真的绘出来，再开始转。
-      // 否则浏览器把「插入」和「转到 90°」合并成同一帧，transform 没有起始值，动画直接丢。
+      // 双 rAF：等盖纸这一帧真的绘出来，再开始滑。
+      // 否则浏览器把「插入」和「滑到位」合并成同一帧，transform 没有起始值，动画直接丢。
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           setFlip({ dir, phase: 1 })
           flipTimer.current = window.setTimeout(() => {
-            setFlip({ dir, phase: 2 })
-            flipTimer.current = window.setTimeout(() => {
-              setFlip(null)
-              flipping.current = false
-            }, FLIP_MS + 70)
-          }, FLIP_MS)
+            setFlip(null)
+            flipping.current = false
+          }, FLIP_MS + 60)
         }),
       )
     },
-    [nav, prefs.readerMode],
+    [nav, prefs.readerMode, prefs.pageAnim],
   )
 
   useEffect(
@@ -512,7 +510,6 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         <div className="book-area">
           <div
             className="book-frame"
-            data-flipping={flip ? 'true' : 'false'}
             style={
               {
                 width: `${frame.frameW}px`,
@@ -553,17 +550,23 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               )}
             </div>
 
-            {/* 翻页的那张纸。正面=扬起的这一面，背面=落下后朝人的一面（半透，像纸透光） */}
-            {showTapZones && flip && (
+            {/* 滑走的那一层纸：上面贴着「要翻走的那一页」的复印件。
+
+                ⚠️ 常驻挂载，不是翻页时才插：复印件要有**稳定的容器**才能活着 ——
+                iframe 一旦被搬动、或连同父级一起被卸载，它的 document 就被销毁、内容全丢。
+                静止时用 data-idle 整张收起来，既不占画面也不挡字。 */}
+            {showTapZones && (
               <span
                 className="flip"
-                data-dir={flip.dir}
-                data-halves={frame.cols}
-                data-phase={flip.phase}
+                data-dir={flip?.dir ?? 'next'}
+                data-phase={flip ? flip.phase : 0}
+                data-idle={flip ? 'false' : 'true'}
                 aria-hidden
               >
-                <span className="flip-face flip-front" />
-                <span className="flip-face flip-back" />
+                <span className="flip-face flip-front">
+                  {/* 复印件槽位：与纸同框；PageMirror 以它的矩形为基准摆位 */}
+                  <span className="flip-page" ref={flipPageRef} />
+                </span>
               </span>
             )}
           </div>
