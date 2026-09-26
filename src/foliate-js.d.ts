@@ -6,10 +6,35 @@ declare module 'foliate-js/*' {
     init(opts?: { lastLocation?: any; showTextStart?: boolean }): Promise<void>
     next(distance?: number): Promise<void>
     prev(distance?: number): Promise<void>
+    /**
+     * 跳转。**传数字就是"第几节"**（`resolveNavigation` 对 number 的处理是
+     * `{ index: target }`，view.js:435）—— 朗读自动往下一章续的时候用它。
+     * 传 CFI 字符串则按 CFI 定位。
+     */
     goTo(target: any): Promise<void>
     goToFraction(fraction: number): Promise<void>
     close(): void
     getCFI(index: number, range: any): string
+    /**
+     * 最近一次 relocate 的位置（view.js:321 每次 relocate 都重新赋值）。
+     *
+     * 里面的 **`range` 就是"当前读到的位置"** —— 朗读要「从正在看的地方念起」
+     * 全靠它。`cfi` 也在，但我们不用（拿 range 切段比拿 CFI 再解析回来直接得多）。
+     *
+     * ⚠️ `index`（第几节）**不在**这里面，要拿节号得比对
+     * `renderer.getContents()[0].index`。
+     *
+     * ⚠️ 跳转之后这个值可能还是旧的（它靠 relocate 事件异步更新）——
+     * 拿它的 range 之前必须确认它属于当前这一份文档，否则会拿旧的 range
+     * 去切新文档，切出来是空的。
+     */
+    lastLocation?: { cfi?: string; range?: Range; fraction?: number } | null
+    /**
+     * 书的语言。是个**对象**（`{ canonical, locale, isCJK, direction }`），
+     * 不是字符串 —— 上游把它当 locale 直接传给 `Intl.Segmenter` 会降级成 'en'，
+     * 要拿语言就取 `canonical`。挑朗读语音也用它。
+     */
+    language?: { canonical?: string; isCJK?: boolean; direction?: string } | null
     /**
      * 把一条批注交给 foliate 去画。`value` 必须是 CFI 字符串。
      *

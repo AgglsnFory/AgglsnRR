@@ -368,6 +368,41 @@ export const api = {
    */
   writeTextFile: (path: string, contents: string) =>
     invoke<number>('write_text_file', { path, contents }),
+
+  // ---- 朗读的声音 ----
+  /**
+   * 系统语音库。**空数组和报错是两件事**，界面得分开说：
+   * 空数组 = 这台机器真的没装语音；报错 = 连系统语音库都问不到。
+   *
+   * 注意这不是浏览器的 `speechSynthesis.getVoices()` —— 那个在 WebView2 里
+   * 永远是空的（微软把语音服务裁了，见 BUG_LIST 的 BUG-4），这里是直接问 Windows。
+   */
+  ttsVoices: () => invoke<SystemVoice[]>('tts_voices'),
+  /**
+   * 把一段正文合成成 WAV 字节。
+   *
+   * 拿到的是 **`ArrayBuffer` 而不是 JSON** —— 后端那条命令返回的是裸二进制。
+   * 一段音频几百 KB 到几 MB，走 JSON 会变成一串数字，光序列化就够卡一下。
+   */
+  ttsSpeak: (text: string, voiceId: string | null, rate: number) =>
+    invoke<ArrayBuffer>('tts_speak', { text, voiceId, rate }),
+}
+
+/**
+ * 系统语音库里的一条声音（朗读用）。
+ *
+ * 这不是 Web Speech 的 `SpeechSynthesisVoice` —— 字段对不上，也没有 `voiceURI`。
+ * 存进偏好设置的是 `id`；换台机器找不到那一条就退回「自动挑」。
+ */
+export interface SystemVoice {
+  id: string
+  name: string
+  /** BCP47，如 `zh-CN`。挑语音靠它，不靠名字 */
+  lang: string
+  /** `男声` / `女声`；系统没给就是空串 */
+  gender: string
+  /** 是不是系统默认的那一条 */
+  default: boolean
 }
 
 export function humanSize(bytes: number): string {

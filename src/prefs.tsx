@@ -71,6 +71,21 @@ export interface Prefs {
    * 用户在取色器里手挑字色会把它关掉 —— 开了自动还让手动改，两边会互相打架。
    */
   inkAuto: boolean
+  /**
+   * 朗读语速。1 = 正常，范围 0.5~2.5。
+   *
+   * 存进偏好而不是留在组件里：语速是「调一次就成了习惯」的东西，
+   * 每进一次阅读器都要重调一遍会让人烦。
+   */
+  speechRate: number
+  /**
+   * 朗读用的语音，存**系统语音的 id**（后端 `tts_voices` 给的那个）。
+   * 空串 = 自动挑一条（中文书挑中文语音）。
+   *
+   * 存 id 而不是清单下标：清单顺序在不同机器、甚至同机器不同开机状态上都会变，
+   * 存下标迟早挑到另一条语音。换台机器找不到这个 id 时自动回落到"自动挑"。
+   */
+  speechVoice: string
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -99,6 +114,10 @@ export const DEFAULT_PREFS: Prefs = {
   paperColor: '#ffffff',
   inkColor: suggestInk('#ffffff'),
   inkAuto: true,
+  // 系统语音的正常语速。不改它 —— 一上来就是 1.25 倍会让人以为念错了
+  speechRate: 1,
+  // 空串 = 按书的语言自动挑。中文书配英文语音念出来是一串拼音
+  speechVoice: '',
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {

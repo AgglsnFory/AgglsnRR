@@ -66,6 +66,38 @@ export interface ReaderApi {
    * 正是它把「退出阅读页后仍在后台解压全书」变成崩溃的原因。
    */
   clearSearch?: () => void
+  /**
+   * 朗读这幅正文的入口。
+   *
+   * 返回 undefined = 这个引擎给不出可念的文本：PDF 是画布光栅化（压根没有文字层），
+   * TXT 用的是「章节 + 像素」定位。界面据此把朗读入口收起来，
+   * 而不是给一个按下去没反应的按钮 —— 跟划线、搜索的处理一致。
+   */
+  speechSource?: () => SpeechSource | null
+}
+
+/**
+ * 朗读用的一节正文。
+ *
+ * 为什么把「翻章」和「画跟读高亮」交回给引擎，而不是在朗读模块里直接干：
+ * 这两件事都要碰 foliate 的内部状态（当前渲染的是哪一节、overlayer 实例在哪儿、
+ * 翻页怎么触发）。而「把文档切成段 + 调度播放」是纯逻辑、不认 foliate ——
+ * 后者在 `speech.ts` 里，前者留在这个接口后面。
+ */
+export interface SpeechSource {
+  /** 书的语言（BCP47，如 `'zh'`）。挑语音用 —— 拿英文语音念中文出来是一串拼音 */
+  lang: string | null
+  /** 这一节的正文文档 */
+  doc: Document
+  /**
+   * 现在读到哪儿（foliate 的 relocate 给的 Range，指到当前页开头）。
+   * 用来决定**从第几段开始念**。null = 取不到，那就从头念。
+   */
+  at: Range | null
+  /** 翻到下一节并返回它。已经是最后一节就返回 null —— 调用方据此停手 */
+  next: () => Promise<SpeechSource | null>
+  /** 画出「正在念的这一段」。传 null 清掉 */
+  highlight: (range: Range | null) => void
 }
 
 /** 一条正文搜索结果 */

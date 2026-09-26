@@ -295,16 +295,24 @@ body {
 
    混合模式必须跟着纸的明暗翻面：浅纸用 multiply 像荧光笔、字仍然清楚；
    深纸用 multiply 会压成一块墨，得换 screen 才看得见字。
-   下面只给浅色主题一份兜底（light / sepia / green 共用），深色的两个单独覆盖。 */
+   下面只给浅色主题一份兜底（light / sepia / green 共用），深色的两个单独覆盖。
+
+   `--speech-mark` 是**朗读跟读**那一块高亮的颜色（跟着念到的段落走）。
+   为什么单独给一个令牌而不是复用批注色：它是"临时跟随"的东西，不该和用户
+   自己划的高亮混成同一种视觉语言 —— 所以挑了紫色，跟四种荧光笔色（黄/绿/蓝/粉）
+   一望即分。同样按纸的明暗分两份，理由同上。 */
 :root {
   --overlayer-highlight-opacity: 0.42;
   --overlayer-highlight-blend-mode: multiply;
+  --speech-mark: rgba(124, 94, 240, 0.6);
 }
 
 [data-theme='dark'],
 [data-theme='graphite'] {
   --overlayer-highlight-opacity: 0.3;
   --overlayer-highlight-blend-mode: screen;
+  /* 深纸上走 screen，颜色会被提亮，所以底色本身取暗一点的那个紫 */
+  --speech-mark: rgba(140, 126, 232, 0.7);
 }
 
 /* ---------- 基础控件 ---------- */
@@ -1595,6 +1603,21 @@ select {
 
 /* ---------- 右侧抽屉 ---------- */
 
+/* 抽屉外那层「点一下就收起」的接住层。
+   **刻意做成全透明**：阅读时蒙一层灰会闪，而且五套主题各要配一次色，
+   收益只是「暗示可点」—— 而点纸面收起面板是阅读器里近乎本能的动作，不需要暗示。
+   z-index 卡在 29，是算过的：
+     · 10（翻页热区）/ 15（页码条）在上面的都要被它压住，否则点两侧会翻页而不是收起；
+     · 30（抽屉自身）在它上面，面板里的按钮照常点；
+     · 40（顶栏，阅读态是浮层）在它上面 —— 点顶栏那几个入口仍能**直接切到另一个面板**，
+       不会先被这层吃掉一下变成「只关不开」。 */
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  background: transparent;
+}
+
 .drawer {
   position: absolute;
   top: 0;
@@ -1644,6 +1667,92 @@ select {
   color: var(--fg-faint);
   line-height: 1.7;
   margin: 8px 2px;
+}
+
+/* ---------- 朗读 ---------- */
+
+/* 面板顶上那句。要说清两件事：为什么不能念、现在念到哪儿了 */
+.speak-stat {
+  margin: 2px 2px 12px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+}
+
+/* 上一段 / 播放 / 下一段。三个平分这一行 —— 「开始朗读」虽然是要按的那个，
+   但独占一行会让这排控制在窄抽屉里显得很挤，也分不清它是"控制"的一员 */
+.speak-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.speak-row .tb-btn {
+  flex: 1;
+  justify-content: center;
+  height: 30px;
+  background: var(--hover);
+}
+
+.speak-row .tb-btn:hover:not(:disabled) {
+  background: var(--active);
+}
+
+/* 正在念的时候这颗按钮是亮着的（data-on 是常置的，靠上面那条 hover 区分） */
+.speak-row .tb-btn[data-on] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.speak-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+
+.speak-label {
+  flex: none;
+  width: 28px;
+  color: var(--fg-faint);
+}
+
+.speak-field input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  /* 让滑块跟着主题走，否则是浏览器自绘的那条蓝 */
+  accent-color: var(--accent);
+}
+
+.speak-field select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+/* 语速读数用等宽数字 —— 拖动时数字变化不会让后面的字左右抖 */
+.speak-val {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+}
+
+.speak-tip {
+  margin: 14px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--fg-faint);
 }
 
 /* ---------- 正文搜索 ---------- */

@@ -23,6 +23,20 @@ chardetng = "0.1"
 encoding_rs = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+# 朗读的声音：走 Windows 自己的语音合成（见 `src/tts.rs`）。
+# 要 `windows` 是因为 WebView2 把浏览器那套语音服务裁掉了 ——
+# Web Speech API 在这个壳里一条语音都拿不到，只能绕开浏览器直接问系统要。
+#
+# 版本跟 Tauri 自己用的那个对齐（Cargo.lock 里就是 0.61.3），
+# 不引入第二份 `windows`；特性只开真正用到的那几个，别拖慢编译。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Media_Core",              # SpeechSynthesisStream 的必需接口
+    "Media_SpeechSynthesis",   # SpeechSynthesizer / VoiceInformation
+    "Storage_Streams",         # DataReader —— 把合成结果读成字节
+    "Win32_System_WinRT",      # RoInitialize —— 不初始化拿到的就是 CO_E_NOTINITIALIZED
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true

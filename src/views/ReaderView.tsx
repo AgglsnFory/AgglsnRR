@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ComponentType, CSSProperties } from 'react'
-import type { Annotation, Book, Bookmark, LookupEntry } from '../api'
+import type { Annotation, Book, Bookmark, LookupEntry, SystemVoice } from '../api'
 import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
@@ -17,8 +17,11 @@ import type {
   SearchHit,
   SelectionAnchor,
   SelectionPayload,
+  SpeechSource,
   TocItem,
 } from '../readers/types'
+import type { SpeechState } from '../readers/speech'
+import { Speech, blocksOf, chunkIndexAt, pickVoice } from '../readers/speech'
 import TypeControls from '../components/TypeControls'
 import TitleBar from '../components/TitleBar'
 
@@ -42,7 +45,7 @@ interface Props {
   onNotify: (message: string) => void
 }
 
-type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | 'find' | null
+type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | 'find' | 'speak' | null
 type FlipDir = 'next' | 'prev'
 
 /**
@@ -56,6 +59,7 @@ const DRAWER_TITLE: Record<NonNullable<Drawer>, string> = {
   notes: '笔记与高亮',
   settings: '排版',
   find: '搜索正文',
+  speak: '朗读',
 }
 
 /**
@@ -222,6 +226,30 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const [findProg, setFindProg] = useState<{ done: number; total: number } | null>(null)
   /** 最近一次点开的是哪条结果 —— 跳了几次之后要知道自己刚才看的哪条 */
   const [lastHit, setLastHit] = useState<string | null>(null)
+
+  /**
+   * 朗读播放器。挂在 ref 上 —— 它自己管分段调度和播放状态，
+   * 不需要参与渲染；下面那几个才是给界面看的快照。
+   */
+  const speech = useRef<Speech | null>(null)
+  /**
+   * 当前这一节的朗读来源。**会被换掉** —— 一章念完，`next()` 给一份新的。
+   * （跟读高亮、下一章，都要从这份最新的里问，所以它必须跟着走。）
+   */
+  const speechSrc = useRef<SpeechSource | null>(null)
+  /**
+   * 这台机器上的语音清单。null = 还没问过（打开朗读面板时才问）。
+   *
+   * 这份清单**不是**浏览器的 `speechSynthesis.getVoices()` —— 那个在 WebView2 里
+   * 永远是空的（微软把语音服务裁了，见 BUG_LIST 的 BUG-4）。这里是问 Rust 要的
+   * 系统语音库。空数组和报错是两件事，所以下面还留了一个 `voiceErr` 分开说。
+   */
+  const [voiceList, setVoiceList] = useState<SystemVoice[] | null>(null)
+  /** 问语音库时出的错。有它就别再说是「没装语音」—— 方向完全不同 */
+  const [voiceErr, setVoiceErr] = useState<string | null>(null)
+  const [speakState, setSpeakState] = useState<SpeechState>('idle')
+  /** 念到第几段 / 共几段。0/0 = 还没装进播放器 */
+  const [speakPos, setSpeakPos] = useState({ index: 0, total: 0 })
   /** 沉浸态：默认整条标题栏都不在，鼠标移到顶端才滑出 */
   const [chrome, setChrome] = useState(false)
   /** 首次进入的翻页指引 */
@@ -645,6 +673,168 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     if (drawer !== 'find') nav?.clearSearch?.()
   }, [drawer, nav])
 
+  // ---- 朗读 ----
+
+  /**
+   * 这一节念完了 —— 往下一章接。
+   *
+   * **按章接，不按页**：`nav.next()` 是"翻一页"，追着页念会让页面疯狂滚动，
+   * 而且一页念完就翻页会把句子拦腰截断 —— 分页是**视觉**单位，不是语义单位。
+   *
+   * 空章节（整页插图的插页）直接跳过继续往下找。停下来"念"一段空气比跳过去更莫名其妙。
+   */
+  const advanceSection = useCallback(async () => {
+    const sp = speech.current
+    if (!sp) return
+    let next = await (speechSrc.current?.next() ?? Promise.resolve(null))
+    while (next) {
+      const chunks = blocksOf(next.doc)
+      if (chunks.length) {
+        speechSrc.current = next
+        sp.load(chunks, 0)
+        // 上一节是「念完」收的尾，播放器这会儿已经回到 idle 了，得显式开念
+        sp.start()
+        return
+      }
+      next = await next.next()
+    }
+    // 走到这里 = 全书念完了
+    speechSrc.current?.highlight(null)
+    onNotify(`《${book.title}》已经念到末尾`)
+  }, [book.title, onNotify])
+
+  useEffect(() => {
+    const sp = new Speech({
+      onState: setSpeakState,
+      onChunk: (index, chunk) => {
+        setSpeakPos({ index, total: speech.current?.total ?? 0 })
+        // 跟读高亮：**只画「正在念的这一段」，每念一段换一次**。
+        // 不是每念一句就往上加一个 —— 那是搜索踩过的坑（上千个高亮把页面拖死），
+        // 这里从头到尾只有一个，换的时候先把旧的摘掉。
+        speechSrc.current?.highlight(chunk.range)
+      },
+      onEnd: () => {
+        void advanceSection()
+      },
+      onError: (msg) => onNotify(`朗读出错了：${msg}`),
+    })
+    speech.current = sp
+    return () => {
+      sp.stop()
+      speechSrc.current?.highlight(null)
+      speech.current = null
+    }
+  }, [advanceSection, onNotify])
+
+  /**
+   * 把当前这一节装进播放器。
+   *
+   * 定位到**正在看的那一段**而不是从头 —— 点朗读的人十有八九是要从眼前这页
+   * 接着听，而不是把这一章第一段重听一遍。
+   */
+  const armSpeech = useCallback((): boolean => {
+    const sp = speech.current
+    const src = nav?.speechSource?.() ?? null
+    if (!sp || !src) return false
+    const chunks = blocksOf(src.doc)
+    if (!chunks.length) return false
+    speechSrc.current = src
+    sp.load(chunks, chunkIndexAt(chunks, src.at))
+    return true
+  }, [nav])
+
+  /**
+   * 播放器要用的那条语音。存的是**系统语音的 id** —— 换台机器找不到就退回"自动挑"。
+   *
+   * 定义位置**必须在 toggleSpeak 之前**：它进了那个 useCallback 的依赖数组，
+   * 而依赖数组是渲染时求值的 —— 放到后面会踩 TDZ，一打开阅读页就报
+   * "Cannot access 'pickedVoice' before initialization"。
+   */
+  const pickedVoice = useCallback(
+    (list: SystemVoice[] | null) => {
+      if (!list?.length) return null
+      const want = prefs.speechVoice
+      const hit = want ? list.find((v) => v.id === want) : undefined
+      // 自动挑要按**书的语言**：中文书配英文语音，念出来是一串拼音
+      return hit ?? pickVoice(list, nav?.speechSource?.()?.lang ?? null)
+    },
+    [prefs.speechVoice, nav],
+  )
+
+  /**
+   * 问一次系统语音库，记下来，并把"问到了什么"原样交给调用方。
+   *
+   * 为什么要把错误一起交出去，而不是只返回清单：**「一条语音都没有」和
+   * 「根本问不到」是两件完全不同的事**。前者让用户去装语音包是对的，
+   * 后者让他去装语音包就是白折腾 —— 界面必须答对方向。
+   *
+   * 只问一次：系统语音库不会自己变，每开一次面板都问一遍只是白等。
+   */
+  const loadVoices = useCallback(async (): Promise<{ list: SystemVoice[]; err: string | null }> => {
+    if (voiceList) return { list: voiceList, err: null }
+    try {
+      const list = await api.ttsVoices()
+      setVoiceList(list)
+      setVoiceErr(null)
+      return { list, err: null }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setVoiceList([])
+      setVoiceErr(msg)
+      return { list: [], err: msg }
+    }
+  }, [voiceList])
+
+  /**
+   * 顶栏那个按钮：空闲就开念，在念就暂停，暂停就继续。
+   * 三种情况都把面板打开 —— 开始念之后用户总要看一眼"念到哪儿了、怎么调"。
+   *
+   * 是 async 为了等语音清单（第一次点的时候还没问过）。
+   * **在没有语音的情况下绝不能装作开始念** —— 那会停在「正在念第 1 段」
+   * 却一直没声音，用户只会以为程序坏了。
+   */
+  const toggleSpeak = useCallback(async () => {
+    const sp = speech.current
+    if (!sp) return
+    setDrawer('speak')
+    if (sp.currentState === 'speaking') return sp.pause()
+    if (sp.currentState === 'paused') return sp.resume()
+    if (!nav?.speechSource) return onNotify('这个格式还不支持朗读')
+
+    const { list, err } = await loadVoices()
+    if (!list.length) {
+      return onNotify(
+        err
+          ? `读不到系统语音：${err}`
+          : '这台机器上没有可用的语音 —— 朗读面板里写了怎么装',
+      )
+    }
+
+    // 先把音色定下来再开念，否则第一段会用系统默认语音念，然后被新音色重念一遍
+    sp.setVoice(pickedVoice(list)?.id ?? null)
+    if (armSpeech()) sp.start()
+    else onNotify('这一页拿不到可朗读的正文')
+  }, [armSpeech, loadVoices, nav, onNotify, pickedVoice])
+
+  /*
+   * 打开朗读面板时才去问语音库 —— 不问就不付这个开销。
+   * （这里问的是 Rust 那边的**系统**语音库，不是浏览器那个 `getVoices()`；
+   * 后者在 WebView2 里恒为空，见 BUG_LIST 的 BUG-4。）
+   */
+  useEffect(() => {
+    if (drawer !== 'speak' || voiceList !== null) return
+    void loadVoices()
+  }, [drawer, voiceList, loadVoices])
+
+  useEffect(() => {
+    speech.current?.setVoice(pickedVoice(voiceList)?.id ?? null)
+  }, [voiceList, pickedVoice])
+
+  // 语速同理：改了就立刻生效（正在念的会用新语速把当前这一段重念一遍）
+  useEffect(() => {
+    speech.current?.setRate(prefs.speechRate)
+  }, [prefs.speechRate])
+
   // ---- 键盘 ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -979,6 +1169,31 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   else if (hits.length) findStat = `${hits.length} 条结果`
   else findStat = `没有找到「${findQuery}」`
 
+  /**
+   * 朗读面板顶上那句状态。同样写成 if 链 —— 它要说清的主要是**为什么不能念**：
+   * 「没有语音」「问不到语音库」「这个格式不支持」是三件完全不同的事，
+   * 答错方向用户永远修不好。
+   *
+   * 注意「没有语音」这一条现在**可以照做**：这里读的是系统语音库本身，
+   * 系统里真没有，去设置里装一条就真的会有。（以前走浏览器那套时，
+   * 这句引导是假的 —— WebView2 压根不问系统要，装多少条都没用。）
+   */
+  const speakReady = !!nav?.speechSource && !!voiceList?.length
+  let speakStat: string
+  if (!nav?.speechSource)
+    speakStat =
+      '这个格式还不支持朗读：PDF 是画布光栅化、连文字层都没有，TXT 也没有可定位的段落。'
+  else if (voiceList === null) speakStat = '正在读取这台机器的语音…'
+  else if (voiceErr) speakStat = `读不到系统语音：${voiceErr}`
+  else if (!voiceList.length)
+    speakStat =
+      '系统语音库里一条语音都没有。去 Windows 设置 → 时间和语言 → 语音，装上一条中文语音再回到这里。'
+  else if (!speakPos.total) speakStat = '点「开始朗读」，从你正在看的这一段念起。'
+  else if (speakState === 'speaking')
+    speakStat = `正在念第 ${speakPos.index + 1} / ${speakPos.total} 段`
+  else if (speakState === 'paused') speakStat = `暂停在第 ${speakPos.index + 1} / ${speakPos.total} 段`
+  else speakStat = `停在 ${speakPos.index + 1} / ${speakPos.total} 段`
+
   return (
     <div className="reader" data-chrome={chromeOn ? 'on' : 'off'} data-tour={tourOn ? 'on' : 'off'}>
       <TitleBar
@@ -1042,6 +1257,18 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               onClick={() => setDrawer(drawer === 'notes' ? null : 'notes')}
             >
               笔记{notes.length > 0 && <span className="tb-count">{notes.length}</span>}
+            </button>
+            {/* 三个状态一句话说清：空闲=朗读、在念=暂停、暂停=继续。
+                文案跟着**播放器的真实状态**走，不是跟着面板开没开 ——
+                这样即使面板关着，也能从这儿一眼看出「还在念」。 */}
+            <button
+              className="tb-btn"
+              data-on={speakState !== 'idle'}
+              disabled={!nav?.speechSource}
+              title={nav?.speechSource ? '从正在看的地方开始朗读' : '这个格式还不支持朗读'}
+              onClick={toggleSpeak}
+            >
+              {speakState === 'speaking' ? '暂停' : speakState === 'paused' ? '继续' : '朗读'}
             </button>
             <button className="tb-btn" onClick={() => void addMark()}>
               标记
@@ -1340,10 +1567,16 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         )}
 
         {drawer && (
-          <div className="drawer">
-            {/* 这里原本还有一个「收起」按钮，删掉了：
-                抽屉头被顶栏压住（抽屉 y 0→47，顶栏 y 0→40），按钮根本点不到，
-                而关抽屉靠的是再点一次顶栏的「排版 / 目录 / 书签」，并不缺入口。 */}
+          <>
+            {/* 面板外点一下 = 收起。**这是一层透明遮罩，只为接住点击**，不压暗、不改配色。
+                以前只有三个出口：Esc、再点一次顶栏那个按钮、或切到别的面板 ——
+                前两个都要用户先知道，第三个还不适用于「朗读」（那个按钮是播放/暂停）。
+                现在点在纸面上任何地方都能收起来。 */}
+            <div className="drawer-scrim" onClick={() => setDrawer(null)} />
+            <div className="drawer">
+              {/* 这里原本还有一个「收起」按钮，删掉了：
+                  抽屉头被顶栏压住（抽屉 y 0→47，顶栏 y 0→40），按钮根本点不到。
+                  现在关抽屉的办法很多了：点面板外、按 Esc、或再点一次顶栏的入口。 */}
             <div className="drawer-head">
               <span>
                 {drawer === 'notes'
@@ -1505,6 +1738,77 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 </>
               )}
 
+              {drawer === 'speak' && (
+                <div className="group">
+                  {/* 这句主要是回答「为什么不能念 / 现在念到哪儿了」——
+                      见 speakStat 那段：没有语音和这个格式不支持是两回事 */}
+                  <p className="speak-stat">{speakStat}</p>
+                  {speakReady && (
+                    <>
+                      <div className="speak-row">
+                        <button
+                          className="tb-btn"
+                          disabled={speakPos.index <= 0}
+                          onClick={() => speech.current?.skip(-1)}
+                        >
+                          上一段
+                        </button>
+                        <button className="tb-btn" data-on onClick={toggleSpeak}>
+                          {speakState === 'speaking'
+                            ? '暂停'
+                            : speakState === 'paused'
+                              ? '继续'
+                              : '开始朗读'}
+                        </button>
+                        <button
+                          className="tb-btn"
+                          disabled={speakPos.index >= speakPos.total - 1}
+                          onClick={() => speech.current?.skip(1)}
+                        >
+                          下一段
+                        </button>
+                      </div>
+
+                      <label className="speak-field">
+                        <span className="speak-label">语速</span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2}
+                          step={0.05}
+                          value={prefs.speechRate}
+                          onChange={(e) => update({ speechRate: Number(e.target.value) })}
+                        />
+                        <span className="speak-val">{prefs.speechRate.toFixed(2)}×</span>
+                      </label>
+
+                      <label className="speak-field">
+                        <span className="speak-label">音色</span>
+                        <select
+                          value={prefs.speechVoice}
+                          onChange={(e) => update({ speechVoice: e.target.value })}
+                        >
+                          <option value="">自动（按书的语言挑）</option>
+                          {/* value 用系统给的 id，不是名字 —— 名字会重（同一个
+                              Huihui 可能装了 SAPI5 和 OneCore 两个版本） */}
+                          {voiceList?.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}（{v.lang}
+                              {v.gender ? ` · ${v.gender}` : ''}）
+                              {v.default ? ' · 系统默认' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <p className="speak-tip">
+                        这一章念完会自己接着念下一章；念到哪儿，书上就标到哪儿。
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+
               {drawer === 'settings' && (
                 <div className="group">
                   {/* 把几何里实测的字数/行交给面板 —— 面板自己算不出来，
@@ -1515,6 +1819,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               )}
             </div>
           </div>
+          </>
         )}
       </div>
 

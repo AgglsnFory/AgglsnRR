@@ -8,6 +8,7 @@ mod mobi;
 mod scanner;
 mod search;
 mod text;
+mod tts;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -862,6 +863,41 @@ fn write_text_file(path: String, contents: String) -> Res<u64> {
     Ok(contents.len() as u64)
 }
 
+/// 系统语音库里有哪些声音（朗读用）。
+///
+/// 为什么绕开浏览器的 `speechSynthesis`：见 `tts.rs` 的文件头。
+/// 一句话 —— WebView2 把语音服务裁掉了，`getVoices()` 永远是空的。
+///
+/// 返回空数组和返回 Err 是**两件不同的事**，界面得分开说：
+/// 空数组 = 这台机器真的没装语音（可以去系统设置装）；
+/// Err    = 连系统语音库都问不到（多半是引擎本身的问题）。
+#[tauri::command]
+fn tts_voices() -> Result<Vec<tts::Voice>, String> {
+    tts::list_voices()
+}
+
+/// 把一段正文合成成 WAV 字节。
+///
+/// 返回的是**裸二进制**（`ipc::Response`）而不是 JSON —— 一段音频几百 KB 到几 MB，
+/// 走 JSON 会变成一串数字的数组，光序列化就够界面卡一下；走这条路前端拿到的
+/// 直接是 `ArrayBuffer`，一个字节都不用多翻。
+///
+/// 合成是阻塞的（要等 WinRT 那个异步操作真的完成），所以丢到 blocking 线程上跑，
+/// 不能占着异步线程 —— 那会让别的命令跟着一起等。
+#[tauri::command]
+async fn tts_speak(
+    text: String,
+    voice_id: Option<String>,
+    rate: f64,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        tts::synthesize(&text, voice_id.as_deref(), rate)
+    })
+    .await
+    .map_err(|e| format!("朗读任务没能跑起来：{e}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     std::env::current_exe()
@@ -950,6 +986,8 @@ pub fn run() {
             set_annotation_color,
             delete_annotation,
             write_text_file,
+            tts_voices,
+            tts_speak,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

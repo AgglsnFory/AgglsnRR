@@ -4,7 +4,14 @@ import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
 import { searchBookText } from './foliateSearch'
-import type { PaintItem, ReaderProps, SearchHit, SelectionAnchor, TocItem } from './types'
+import type {
+  PaintItem,
+  ReaderProps,
+  SearchHit,
+  SelectionAnchor,
+  SpeechSource,
+  TocItem,
+} from './types'
 
 /**
  * foliate 引擎的阅读器。不只是 EPUB —— foliate 自己就带 MOBI/KF8/FB2/CBZ 解析，
@@ -35,6 +42,20 @@ function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
     if (item?.subitems?.length) flattenToc(item.subitems, level + 1, out)
   }
   return out
+}
+
+/**
+ * 跟读高亮的颜色。
+ *
+ * 从主题令牌读**具体值**，而不是把 `var(--speech-mark)` 交给 overlayer ——
+ * 它把这个颜色写成 SVG 的 `fill` 属性（presentation attribute），那条路对
+ * CSS 变量的支持在各家实现里不一致，而读出来的是个确定的颜色字符串，到哪儿都认。
+ * 每念一段才读一次，这点开销无所谓。
+ */
+function speechMarkColor(): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--speech-mark').trim()
+  // 令牌丢了也别画出一个透明的高亮（那看起来像功能坏了）
+  return v || 'rgba(120, 130, 255, 0.38)'
 }
 
 /** foliate 的 relocate 会给出 CFI 字符串；存它、回跳也用它（goTo 认 CFI 字符串）。 */
@@ -73,6 +94,20 @@ export default function FoliateReader({
 
   /** 当前要画在书上的批注。换章之后要重放，所以得留着 */
   const paintItems = useRef<PaintItem[]>([])
+  /**
+   * 当前这一页的绘制层。foliate 每次换章都通过 `create-overlay` 事件把它交出来
+   * （`detail.overlayer`），存下来 —— 朗读的跟读高亮直接往它上面画。
+   *
+   * 为什么不走 `addAnnotation`：那条路每加一条都要 resolveNavigation、再走一轮
+   * 整套重放，而朗读是**每念一段就换一次高亮**，一本长书几百段就是几百次重绘。
+   * 更要命的是删除那条路（`deleteAnnotation`）踩在 view.js:383 那个漏了可选链的
+   * 分支上 —— 正是「搜一次就白屏」的同源毛病。overlayer 自己的 `add` / `remove`
+   * 是纯 DOM 操作，没有这些弯。
+   */
+  const overlayer = useRef<{
+    add: (key: string, range: Range, draw: any, options?: any) => void
+    remove: (key: string) => void
+  } | null>(null)
   /** 最近一次 relocate 给出的章节名与全书位置 —— 划词存批注时要用 */
   const where = useRef<{ chapter: string | null; percent: number }>({ chapter: null, percent: 0 })
   /**
@@ -120,6 +155,68 @@ export default function FoliateReader({
     },
     [repaint],
   )
+
+  /**
+   * 朗读用的一节正文。
+   *
+   * 「从正在看的地方念起」靠 `view.lastLocation.range`。但**必须确认这个 range
+   * 属于当前这一份文档**：跳转之后 relocate 是异步到的，那一刻 lastLocation 里
+   * 还是上一章的 range —— 拿它去切新文档会切出空的，跨文档比对还会直接抛。
+   * 对不上就从这一节的第一段念起，这比「念不出来」好得多。
+   */
+  const speechSource = useCallback((): SpeechSource | null => {
+    const make = (view: any): SpeechSource | null => {
+      const contents = view?.renderer?.getContents?.() ?? []
+      const cur = contents[0]
+      const doc = cur?.doc as Document | undefined
+      if (!doc) return null
+
+      const raw = view.lastLocation?.range as Range | undefined
+      const at = raw && raw.startContainer.ownerDocument === doc ? raw : null
+      const index = cur.index as number
+      const total = view.book?.sections?.length ?? 0
+
+      return {
+        lang: view.language?.canonical ?? null,
+        doc,
+        at,
+        highlight: (range) => {
+          const ov = overlayer.current
+          if (!ov) return
+          /*
+           * ⚠️ 这一整块**必须包住**。
+           *
+           * `Overlayer.add` 内部会走 `#splitRangeByParagraph`，那里用**宿主
+           * document** 建 Range、再 `selectNodeContents` 书页里的 `<p>`
+           * （overlayer.js:33-37）—— 而书页在 **iframe** 里（paginator.js:203），
+           * 跨文档调 `selectNodeContents` 会抛 `WrongDocumentError`。
+           *
+           * 段落级的 range 大多命中 `paragraphs.length === 0` 那条短路躲过去了，
+           * 但正好落在 `<div>` 上、而 div 里还有 `<p>` 的块会走到那条路。
+           * 抛出来没人接 —— 它是从 `Speech` 的 `onend` 回调里冒出来的，
+           * 会当场把朗读打断。高亮画不上只是少个视觉提示，不该带走朗读。
+           */
+          try {
+            ov.remove('speech')
+            if (range) {
+              ov.add('speech', range, Overlayer.highlight, { color: speechMarkColor(), padding: 2 })
+            }
+          } catch {
+            /* 这一段画不上就算了 */
+          }
+        },
+        next: async () => {
+          const v = viewRef.current
+          // 已经在最后一节 → 返回 null，让调用方收工。
+          // 继续往下翻会翻到「书末」那种空页，然后一直念空气
+          if (!v || index + 1 >= total) return null
+          await v.goTo(index + 1)
+          return make(v)
+        },
+      }
+    }
+    return make(viewRef.current)
+  }, [])
 
   /**
    * 当前选区能不能变成一个可存的定位。
@@ -301,7 +398,15 @@ export default function FoliateReader({
 
         // 换了一章 = 换了一张全新的 overlayer，之前画的东西跟着旧页一起没了。
         // 必须在这里重放（为什么不能用 load，见上面 repaint 那段）。
-        view.addEventListener('create-overlay', () => repaint())
+        //
+        // 顺手把 overlayer 存下来给朗读用。**同步存是安全的**：这里的 overlayer
+        // 虽然还没 attach 到 paginator 上，但它自己的 svg 已经建好了，
+        // `add()` 往那个 svg 里塞元素 —— attach 只是把整个 svg 挂进 shadow root。
+        // （`addAnnotation` 那条路反而不能这么用，它绕了一圈去看 `#view`。）
+        view.addEventListener('create-overlay', (e: any) => {
+          overlayer.current = e.detail?.overlayer ?? null
+          repaint()
+        })
 
         // 点在已有高亮上：foliate 做了 hitTest，把命中的 value（就是我们存的 CFI）
         // 抛回来，宿主据此弹出「改想法 / 换色 / 删除」的气泡。
@@ -377,6 +482,7 @@ export default function FoliateReader({
           clearSearch: () => {
             findToken.current++
           },
+          speechSource,
         })
         setReady(true)
       } catch (e) {
@@ -407,6 +513,7 @@ export default function FoliateReader({
     selectionAnchor,
     paintAnnotations,
     searchBook,
+    speechSource,
   ])
 
   useEffect(() => {
