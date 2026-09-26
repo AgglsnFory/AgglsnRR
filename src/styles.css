@@ -2793,6 +2793,83 @@ select:focus {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 22px rgba(0, 0, 0, 0.12);
 }
 
+/* ---------- 漫画（CBZ / CBR） ---------- */
+
+.comic-stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.comic-stage[data-flow='scroll'] {
+  display: block;
+}
+
+/* 滚动模式：一路往下排。
+   刻意**不做**虚拟化 —— 漫画一话通常几十页，全部 DOM 就位反而让滚动更顺；
+   而长条漫前后两页能差几十倍高，「按页号乘固定高度」那种虚拟化一定算歪。 */
+.comic-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.comic-slot {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.comic-slot img,
+.comic-page img {
+  display: block;
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 22px rgba(0, 0, 0, 0.12);
+  /* 漫画页是图片：拖出去、或者被长按划出一片蓝底，都是纯粹的误操作 */
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.comic-slot img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 分页：一屏一页（或对开两页）。
+   高度链要一路确定到 img，`object-fit: contain` 才算得对，
+   所以这里是 height: 100%（不是 max-height，百分比 max-height 在这种
+   flex 嵌套里算不出确定值，会退化成图片原始大小然后溢出）。 */
+.comic-spread {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* 日漫：第一页在右边。只翻左右顺序，内容一个像素都不动 */
+.comic-spread[data-rtl='true'] {
+  flex-direction: row-reverse;
+}
+
+.comic-page {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.comic-page img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 /* ---------- 全文搜索 ---------- */
 
 .search-view {

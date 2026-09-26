@@ -4,9 +4,9 @@ use walkdir::WalkDir;
 /// 会被收进书库的格式。哪些能真正打开由前端按 READABLE_FORMATS 判断，
 /// 未接入阅读引擎的会标记为「待支持」而不是静默打不开。
 ///
-/// 分组看前端 api.ts：foliate 引擎（epub/mobi/azw3/azw/prc/fb2/cbz）、
-/// pdf.js（pdf）、文本引擎（txt/md/html）、Calibre 转换（doc/docx/rtf/odt/chm/lit）。
-/// `cbr` 是 RAR 压缩的漫画，foliate 只吃 zip，暂时仍为待支持。
+/// 分组看前端 api.ts：foliate 引擎（epub/mobi/azw3/azw/prc/fb2）、
+/// 漫画引擎（cbz/cbr，见 comic.rs）、pdf.js（pdf）、文本引擎（txt/md/html）、
+/// Calibre 转换（doc/docx/rtf/odt/chm/lit）。
 pub const INDEXED: &[&str] = &[
     "epub", "txt", "pdf", "mobi", "azw3", "azw", "prc", "doc", "docx", "md", "markdown", "html",
     "htm", "fb2", "cbz", "cbr", "rtf", "odt", "chm", "lit", "mp3", "m4b",

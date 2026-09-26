@@ -1,4 +1,5 @@
 mod ai;
+mod comic;
 mod convert;
 mod cover;
 mod db;
@@ -31,6 +32,9 @@ pub struct AppState {
     covers: PathBuf,
     /// Calibre 转换产物的缓存目录（见 convert.rs）
     converted: PathBuf,
+    /// 漫画包（CBZ / CBR）解压出来的图片缓存目录（见 comic.rs）。
+    /// 和 `converted` 一样是纯产物 —— 删掉只会让下次打开慢一点
+    comic: PathBuf,
     /// 词典库（dict.db）。与书库分开：词典是可替换的参考资料，
     /// 几十万条、几十 MB，不该混进用户自己的数据里
     dict: Mutex<Connection>,
@@ -85,7 +89,13 @@ fn ingest(state: &AppState, root: &str) -> Res<ScanSummary> {
         let mut cover: Option<(String, Vec<u8>)> = None;
 
         let embedded = matches!(file.format.as_str(), "epub" | "mobi" | "azw3" | "azw" | "prc");
-        if needs_meta && embedded {
+        let is_comic = matches!(file.format.as_str(), "cbz" | "cbr");
+        if needs_meta && is_comic {
+            // 漫画包里没有元数据（书名就是文件名），封面就是第一张图。
+            // 单独走一路是因为它要的是**路径**而不是字节 —— RAR 只能从文件流里解，
+            // 而且这里只挑一张读，不该把整个包先读进内存。
+            cover = comic::cover(Path::new(&file.path));
+        } else if needs_meta && embedded {
             match std::fs::read(&file.path) {
                 Ok(data) => {
                     // EPUB 是 zip+OPF，MOBI 家族是 PalmDB+EXTH，两套解析各管一段。
@@ -899,6 +909,41 @@ async fn tts_speak(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// 打开一个漫画包（CBZ / CBR）：必要时先解压到缓存目录，再返回排好序的页列表。
+///
+/// **这一下会阻塞好几秒**（要把整包解开），所以丢到 blocking 线程上跑。
+/// 不这么做的话，命令在异步线程上同步解压，整个 IPC 通道会跟着一起卡住 ——
+/// 界面上连转圈都转不动。
+///
+/// 用 `AppHandle` 拿状态而不是 `State`：`State` 里的 `NonNull` 不是 `Send`，
+/// 跨 `await` 是个坑；在 await 之前把要的东西 `clone` 出来最省心。
+#[tauri::command]
+async fn comic_open(app: tauri::AppHandle, path: String) -> Res<comic::ComicInfo> {
+    let cache = app.state::<AppState>().comic.clone();
+    tauri::async_runtime::spawn_blocking(move || comic::unpack(Path::new(&path), &cache))
+        .await
+        .map_err(|e| format!("漫画任务没能跑起来：{e}"))?
+}
+
+/// 取一页的图片字节。
+///
+/// 和朗读那条一样走**裸二进制**（`ipc::Response`）：一页几百 KB 到几 MB，
+/// 走 JSON 会变成一串数字的数组，光序列化就够界面卡一下。
+#[tauri::command]
+fn comic_page(state: State<'_, AppState>, dir: String, name: String) -> Res<tauri::ipc::Response> {
+    let bytes = comic::page_bytes(&dir, &name, &state.comic)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// 关书时清掉这本书的解压缓存。
+///
+/// 一本漫画解出来是几十上百 MB，看完不清的话，看十几本就能把磁盘吃掉几个 G。
+/// 删的都是产物 —— 下次再打开这本书，多等几秒重新解一遍就是了。
+#[tauri::command]
+fn comic_close(state: State<'_, AppState>, dir: String) -> Res<()> {
+    comic::drop_cache(&dir, &state.comic)
+}
+
 /// 划词问 AI。参数（地址 / Key / 模型）由前端从设置里读出来传进来 ——
 /// 后端不存任何凭据，也就没有「凭据放哪儿」的问题。
 ///
@@ -926,8 +971,10 @@ pub fn run() {
             let dir = data_dir(app.handle());
             let covers = dir.join("covers");
             let converted = dir.join("converted");
+            let comic = dir.join("comic");
             std::fs::create_dir_all(&covers)?;
             std::fs::create_dir_all(&converted)?;
+            std::fs::create_dir_all(&comic)?;
 
             // 收尾上一次异常退出留下的 `.part`。它们是没转完的半成品，
             // 复用会让用户每次打开都失败（见 convert::convert 的注释）。
@@ -940,6 +987,18 @@ pub fn run() {
                 }
             }
 
+            // 漫画那边同理，只不过 `.part` 是个**目录**：里面是没解完的图片。
+            // 留着它下次打开会命中「缓存已存在」，然后发现页数少了一大截 ——
+            // 这本书就再也翻不到后面了。
+            if let Ok(entries) = std::fs::read_dir(&comic) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().map(|e| e == "part").unwrap_or(false) {
+                        let _ = std::fs::remove_dir_all(path);
+                    }
+                }
+            }
+
             let conn = db::open(&dir.join("library.db"))?;
             let dict_conn = dict::open(&dir.join("dict.db"))?;
             let dict_dir = dir.join("dict");
@@ -948,6 +1007,7 @@ pub fn run() {
                 db: Mutex::new(conn),
                 covers,
                 converted,
+                comic,
                 dict: Mutex::new(dict_conn),
                 dict_dir,
             });
@@ -1000,6 +1060,9 @@ pub fn run() {
             write_text_file,
             tts_voices,
             tts_speak,
+            comic_open,
+            comic_page,
+            comic_close,
             ai_chat,
         ])
         .run(tauri::generate_context!())

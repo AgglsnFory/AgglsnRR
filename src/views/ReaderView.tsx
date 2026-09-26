@@ -9,6 +9,7 @@ import { usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad } from '../readers/bookFrame'
 import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
+import ComicReader from '../readers/ComicReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
 import type {
@@ -32,6 +33,7 @@ import TitleBar from '../components/TitleBar'
  */
 const ENGINES: Record<Engine, ComponentType<ReaderProps>> = {
   foliate: FoliateReader,
+  comic: ComicReader,
   pdf: PdfReader,
   text: TxtReader,
 }
@@ -1305,7 +1307,10 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     }
   }, [book.id])
 
-  const Reader = ENGINES[engineOf(book.format)]
+  const engine = engineOf(book.format)
+  const Reader = ENGINES[engine]
+  /** 漫画是图片页，没有字号行距可调 —— 排版抽屉里得换成它自己那几个开关 */
+  const isComic = engine === 'comic'
   const ready = prep.state === 'ready'
   // 转换期间纸张里是空的：热区点不出东西，指引带也教不了什么，一起收起来
   const showTapZones = prefs.readerMode === 'paginated' && ready
@@ -2143,10 +2148,34 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
               {drawer === 'settings' && (
                 <div className="group">
-                  {/* 把几何里实测的字数/行交给面板 —— 面板自己算不出来，
-                      它不知道舞台多宽。没有这个读数，用户分不清
-                      「控件坏了」和「窗口本来就放不下这个目标字数」。 */}
-                  <TypeControls measureChars={frame.textW / prefs.fontSize} />
+                  {isComic ? (
+                    /* 漫画是图片页：字号、行距、字体、缩进一个都用不上。
+                        把那些控件摆出来只会让人以为「调了没反应」，
+                        所以换成它真正有的那个开关。 */
+                    <div className="field">
+                      <label>
+                        阅读方向
+                        <b>{prefs.comicRtl ? '右 → 左' : '左 → 右'}</b>
+                      </label>
+                      <button
+                        className="switch"
+                        data-on={prefs.comicRtl}
+                        onClick={() => update({ comicRtl: !prefs.comicRtl })}
+                      >
+                        <span className="switch-dot" aria-hidden />
+                        右 → 左（日漫）
+                        <em>{prefs.comicRtl ? '第一页在右边' : '第一页在左边'}</em>
+                      </button>
+                      <p className="ink-hint">
+                        只有双页对开时看得出来 —— 单页模式翻页顺序是一样的。
+                      </p>
+                    </div>
+                  ) : (
+                    /* 把几何里实测的字数/行交给面板 —— 面板自己算不出来，
+                        它不知道舞台多宽。没有这个读数，用户分不清
+                        「控件坏了」和「窗口本来就放不下这个目标字数」。 */
+                    <TypeControls measureChars={frame.textW / prefs.fontSize} />
+                  )}
                 </div>
               )}
             </div>

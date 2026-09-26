@@ -33,23 +33,28 @@ export interface ScanSummary {
 }
 
 // ---- 阅读引擎分组 ----
-// 四类格式走四条路，路由点是 engineOf() / needsConvert()：
-//   foliate   zip / PalmDB 容器。foliate 自带 EPUB、MOBI/KF8、FB2、CBZ 解析，
+// 五类格式走五条路，路由点是 engineOf() / needsConvert()：
+//   foliate   zip / PalmDB 容器。foliate 自带 EPUB、MOBI/KF8、FB2 解析，
 //             而且按**内容**嗅探而不是按扩展名，所以这一组可以直接喂字节流。
+//   comic     漫画包（CBZ / CBR）。CBZ 是 zip、CBR 是 rar，foliate 只吃前者，
+//             而且它给不了「右→左翻页」「长条漫」这些漫画才需要的东西，
+//             所以单独走一条路（见 readers/ComicReader.tsx 与后端 comic.rs）。
 //   pdf       pdf.js 逐页光栅化。
 //   文本      txt / md / html。后两个的标记由后端先剥掉（见 markup.rs），
 //             前端拿到的已经是纯文本。
 //   转换      foliate 读不了的，先用 Calibre 的 ebook-convert 转成 EPUB 再读。
-export const FOLIATE_FORMATS = ['epub', 'mobi', 'azw3', 'azw', 'prc', 'fb2', 'cbz']
+export const FOLIATE_FORMATS = ['epub', 'mobi', 'azw3', 'azw', 'prc', 'fb2']
+export const COMIC_FORMATS = ['cbz', 'cbr']
 export const PDF_FORMATS = ['pdf']
 export const TEXT_FORMATS = ['txt', 'md', 'markdown', 'html', 'htm']
 export const CONVERT_FORMATS = ['doc', 'docx', 'rtf', 'odt', 'chm', 'lit']
 
-export type Engine = 'foliate' | 'pdf' | 'text'
+export type Engine = 'foliate' | 'comic' | 'pdf' | 'text'
 
 /** 已接入阅读引擎的格式。其余格式会被收进书库但标记为「待支持」。 */
 export const READABLE_FORMATS = [
   ...FOLIATE_FORMATS,
+  ...COMIC_FORMATS,
   ...PDF_FORMATS,
   ...TEXT_FORMATS,
   ...CONVERT_FORMATS,
@@ -62,6 +67,7 @@ export function isReadable(format: string): boolean {
 /** 这个格式该交给哪个引擎。未知格式回落到 foliate —— 它会自己嗅探内容。 */
 export function engineOf(format: string): Engine {
   const f = format.toLowerCase()
+  if (COMIC_FORMATS.includes(f)) return 'comic'
   if (PDF_FORMATS.includes(f)) return 'pdf'
   if (TEXT_FORMATS.includes(f)) return 'text'
   return 'foliate'
@@ -387,6 +393,22 @@ export const api = {
   ttsSpeak: (text: string, voiceId: string | null, rate: number) =>
     invoke<ArrayBuffer>('tts_speak', { text, voiceId, rate }),
 
+  // ---- 漫画（CBZ / CBR）----
+  /**
+   * 打开一个漫画包：必要时后端先解压到缓存目录，再回一份排好序的页列表。
+   *
+   * **这一下可能要好几秒**（整包都要解开），调用方得给出「正在准备」的提示，
+   * 不能看着像卡死。命中缓存时是瞬间的。
+   */
+  comicOpen: (path: string) => invoke<ComicInfo>('comic_open', { path }),
+  /**
+   * 取一页的图片字节。跟朗读一样是**裸二进制** —— 一页几百 KB 到几 MB，
+   * 走 JSON 会变成一串数字的数组。
+   */
+  comicPage: (dir: string, name: string) => invoke<ArrayBuffer>('comic_page', { dir, name }),
+  /** 关书时清掉这本书的解压缓存。删的只是产物，下次打开多等几秒就是了 */
+  comicClose: (dir: string) => invoke<void>('comic_close', { dir }),
+
   // ---- 划词问 AI ----
   /**
    * 问一句。地址 / Key / 模型由调用方从设置里读出来传进来 —— 后端不存任何凭据，
@@ -406,6 +428,26 @@ export const api = {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
+}
+
+/**
+ * 漫画包里的一页。
+ *
+ * `bytes` 是解压后的大小。现在只用来在调试时一眼看出有没有解出空文件 ——
+ * 界面上的占位高度走的是固定比例（见 ComicReader 的 PLACEHOLDER_RATIO）。
+ */
+export interface ComicPage {
+  /** 相对解压目录的路径，带 `/` 分隔。取页时原样回传给后端 */
+  name: string
+  bytes: number
+}
+
+/** `comic_open` 的结果 */
+export interface ComicInfo {
+  /** 解压落点。取页和关书都要把它传回去 */
+  dir: string
+  /** **已经排好序**的页。排序在后端做（自然序：`10` 排在 `9` 后面） */
+  pages: ComicPage[]
 }
 
 /**
