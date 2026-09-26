@@ -86,6 +86,19 @@ export interface Prefs {
    * 存下标迟早挑到另一条语音。换台机器找不到这个 id 时自动回落到"自动挑"。
    */
   speechVoice: string
+  /**
+   * 划词「问 AI」用的服务地址、Key 和模型名（三件一起配置）。
+   *
+   * 走的是 **OpenAI 兼容** 的 `/chat/completions`，所以商汤 / DeepSeek / 通义 /
+   * 本地 Ollama 都是同一条路 —— 换家只改这三行，不碰代码。
+   * 地址填到 `/v1` 为止，`/chat/completions` 由后端补。
+   *
+   * Key 是**明文**存在 library.db 的 settings 表里的，与其它设置同一张表；
+   * 这个库跟着 exe 走（便携式）。要更严的存法得换系统凭据管理器，目前没做。
+   */
+  aiBase: string
+  aiKey: string
+  aiModel: string
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -118,6 +131,11 @@ export const DEFAULT_PREFS: Prefs = {
   speechRate: 1,
   // 空串 = 按书的语言自动挑。中文书配英文语音念出来是一串拼音
   speechVoice: '',
+  // AI 三件默认留空：不给「看起来像配好了、其实连不上」的假默认值。
+  // 设置面板里有预设按钮，点一下就填好地址和模型名，只剩 Key 要自己粘。
+  aiBase: '',
+  aiKey: '',
+  aiModel: '',
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {

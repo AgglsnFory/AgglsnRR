@@ -61,7 +61,7 @@ mod imp {
     use super::Voice;
     use windows::core::HSTRING;
     use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceGender};
-    use windows::Storage::Streams::{DataReader, InputStreamOptions};
+    use windows::Storage::Streams::DataReader;
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
     /// 一段 WAV 的上限。

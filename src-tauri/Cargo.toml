@@ -23,6 +23,12 @@ chardetng = "0.1"
 encoding_rs = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+# 划词「问 AI」要发 HTTPS 请求。选 reqwest 是因为它**默认启用 system-proxy**
+# —— 自动读 Windows 的系统代理设置，这台机器访问外网要走代理，这一条省掉一堆配置。
+# 默认的 TLS 后端在 Windows 上就是 native-tls（SChannel），不需要编译 C 加密库，
+# 也不会像 rustls 那样把 aws-lc-rs 拖进来。
+reqwest = { version = "0.13", features = ["json"] }
+
 # 朗读的声音：走 Windows 自己的语音合成（见 `src/tts.rs`）。
 # 要 `windows` 是因为 WebView2 把浏览器那套语音服务裁掉了 ——
 # Web Speech API 在这个壳里一条语音都拿不到，只能绕开浏览器直接问系统要。

@@ -1,3 +1,4 @@
+mod ai;
 mod convert;
 mod cover;
 mod db;
@@ -898,6 +899,17 @@ async fn tts_speak(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// 划词问 AI。参数（地址 / Key / 模型）由前端从设置里读出来传进来 ——
+/// 后端不存任何凭据，也就没有「凭据放哪儿」的问题。
+///
+/// 写成 async：reqwest 的异步客户端直接 await，不占线程。**不能**在这里
+/// 持着 `State` 里的 `MutexGuard` 跨 await（那会让 future 不是 Send，编译不过），
+/// 所以这个命令压根不碰数据库。
+#[tauri::command]
+async fn ai_chat(args: ai::AiChatArgs) -> Res<String> {
+    ai::chat(args).await
+}
+
 /// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     std::env::current_exe()
@@ -988,6 +1000,7 @@ pub fn run() {
             write_text_file,
             tts_voices,
             tts_speak,
+            ai_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

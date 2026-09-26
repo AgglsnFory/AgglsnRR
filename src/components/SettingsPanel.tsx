@@ -11,8 +11,26 @@ import type {
   Tag,
 } from '../api'
 import { api, humanSize } from '../api'
+import { usePrefs } from '../prefs'
 import { tagHue } from './TagBar'
 import TypeControls from './TypeControls'
+
+/**
+ * 「问 AI」的几个常见服务预设。
+ *
+ * 点一下只填**地址和模型名** —— Key 是各人自己的，谁也替不了谁填，
+ * 所以填完还剩最后一步，界面上直说。地址一律写到 `/v1` 为止：
+ * 后面的 `/chat/completions` 由后端补（见 `src-tauri/src/ai.rs` 的 `endpoint`）。
+ *
+ * 这几个地址里最容易踩的坑是**少写 `/v1`** —— 那样服务端回 404，
+ * 而 404 在用户眼里像「服务坏了」，不像「地址少了一段」。
+ */
+const AI_PRESETS = [
+  { label: '商汤 SenseNova', base: 'https://token.sensenova.cn/v1', model: 'deepseek-v4-flash' },
+  { label: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: '本地 Ollama', base: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
+]
 
 interface Props {
   dirs: string[]
@@ -205,6 +223,45 @@ export default function SettingsPanel({
   /** 正等着二次确认的那个标签 id。删除会波及 N 本书的归类，值得多问一句 */
   const [dropping, setDropping] = useState<number | null>(null)
   const [tagBusy, setTagBusy] = useState(false)
+
+  // ---- 划词问 AI ----
+  const { prefs, update } = usePrefs()
+  /** Key 默认遮起来：设置面板可能被旁人一眼看到 */
+  const [showKey, setShowKey] = useState(false)
+  const [aiTesting, setAiTesting] = useState(false)
+  /**
+   * 「测试连接」的结果**就地显示**，不走右上角那条通知。
+   *
+   * 因为服务端的错误原文（`invalid_api_key` / `model not found` / 余额不足）
+   * 可能有一两百字，而它正是用户唯一能拿来定位问题的东西 ——
+   * 塞进一条小提示里会被截掉，等于把最有用的信息丢了。
+   */
+  const [aiTest, setAiTest] = useState<{ ok: boolean; msg: string } | null>(null)
+
+  /**
+   * 试一次真调用，只发「你好」。
+   *
+   * 专门留这个按钮，是因为配置错误（地址少一段、Key 粘错、模型名打错）
+   * 在划词问答里撞见的时机是「正在读书」，那时候用户要的是答案、不是排错。
+   * 在这里失败了，他知道自己正处在「配置」这件事里，服务端说什么就改什么。
+   */
+  const testAi = async () => {
+    setAiTesting(true)
+    setAiTest(null)
+    try {
+      const answer = await api.aiChat({
+        base: prefs.aiBase,
+        key: prefs.aiKey,
+        model: prefs.aiModel,
+        messages: [{ role: 'user', content: '你好' }],
+      })
+      setAiTest({ ok: true, msg: `连上了，它回了一句：${answer.slice(0, 60)}` })
+    } catch (e) {
+      setAiTest({ ok: false, msg: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setAiTesting(false)
+    }
+  }
 
   useEffect(() => {
     api
@@ -564,6 +621,83 @@ export default function SettingsPanel({
             {clearing ? '清理中…' : '清除转换缓存'}
           </button>
         </div>
+      </div>
+
+      {/* AI 放到最后：它得先去服务商那边领一个 Key 才能用，
+          不像前面那些「打开就能调」，不该占好位置 */}
+      <div className="group">
+        <div className="group-head">AI 随手问</div>
+        <p className="group-desc">
+          阅读时划一段话，浮层上会多一个「问 AI」——点了就在右侧抽屉里问它：
+          这句什么意思、这段话的背景、让它翻译或概括都行，还能接着追问。
+          走的是 <b>OpenAI 兼容</b>接口，商汤 / DeepSeek / 通义 / 本地 Ollama 通用，
+          下面点一个预设把地址和模型名填好，再粘上自己的 Key 就能用。
+        </p>
+        <div className="ai-presets">
+          {AI_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              className="btn"
+              onClick={() => {
+                update({ aiBase: p.base, aiModel: p.model })
+                setAiTest(null)
+                onNotify(`已填好「${p.label}」的地址和模型名，还差你自己的 Key`)
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">服务地址</span>
+          <input
+            className="find-input"
+            value={prefs.aiBase}
+            placeholder="https://token.sensenova.cn/v1"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiBase: e.target.value })}
+          />
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">API Key</span>
+          <input
+            className="find-input"
+            type={showKey ? 'text' : 'password'}
+            value={prefs.aiKey}
+            placeholder="sk-…（本地模型可以留空）"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiKey: e.target.value })}
+          />
+          {/* 默认遮着，但得能翻出来核对 —— 粘错一位是常事，
+              而错了之后的表现是「连不上」，光看一堆圆点排不出来 */}
+          <button className="btn" onClick={() => setShowKey((v) => !v)}>
+            {showKey ? '隐藏' : '显示'}
+          </button>
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">模型名</span>
+          <input
+            className="find-input"
+            value={prefs.aiModel}
+            placeholder="deepseek-v4-flash"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiModel: e.target.value })}
+          />
+        </div>
+        <div className="group-foot">
+          <button className="btn btn-primary" onClick={() => void testAi()} disabled={aiTesting}>
+            {aiTesting ? '测试中…' : '测试连接'}
+          </button>
+          <span className="ai-hint">Key 明文存在 library.db 里（跟其它设置同一张表）</span>
+        </div>
+        {aiTest && (
+          <p className="ai-result" data-ok={aiTest.ok ? 'true' : 'false'}>
+            {aiTest.msg}
+          </p>
+        )}
       </div>
     </div>
   )

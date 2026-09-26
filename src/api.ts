@@ -386,6 +386,26 @@ export const api = {
    */
   ttsSpeak: (text: string, voiceId: string | null, rate: number) =>
     invoke<ArrayBuffer>('tts_speak', { text, voiceId, rate }),
+
+  // ---- 划词问 AI ----
+  /**
+   * 问一句。地址 / Key / 模型由调用方从设置里读出来传进来 —— 后端不存任何凭据，
+   * 所以也没有「凭据放在后端哪儿」这回事。
+   *
+   * **为什么不在这里直接 `fetch`**：WebView2 里页面的来源是
+   * `http://tauri.localhost`，对模型服务来说属于跨域，而多数服务不给 CORS 头
+   * —— 前端发必然被浏览器挡下，且错误只有一个含糊的 "Failed to fetch"，
+   * 用户分不清是网络断了、Key 错了还是模型名写错了。从 Rust 发没有跨域这回事，
+   * 服务端返回的原文（「invalid api key」「model not found」）能一路带到界面上。
+   */
+  aiChat: (args: { base: string; key: string; model: string; messages: ChatMessage[] }) =>
+    invoke<string>('ai_chat', { args }),
+}
+
+/** 一轮对话。与 OpenAI 的 message 形状一致，后端原样发给服务 */
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
 }
 
 /**

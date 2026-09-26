@@ -1755,6 +1755,176 @@ select {
   color: var(--fg-faint);
 }
 
+/* ---------- 划词问 AI ---------- */
+
+/* 面板顶上那句状态，同时也是**错误横幅**：服务端返回的
+   「invalid api key」「model not found」会原样出现在这里，
+   所以它不能截断、也不能只占一行 */
+.ai-stat {
+  margin: 2px 2px 12px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+}
+
+/* 出错时换醒目色。用主题令牌而不是写死红 —— 五套主题各有一支 --danger */
+.ai-stat[data-err='true'] {
+  color: var(--danger);
+  /* 服务端可能回一整段 JSON，让它自己折行，别把抽屉撑破 */
+  word-break: break-word;
+}
+
+/* 引文。左边一道竖线是引用块的通用写法，与批注导出里那套视觉语言一致。
+   限高 + 内部滚动：划满一整段时它能有十几行，不限制就把面板撑爆了 */
+.ai-quote {
+  margin: 0 2px 12px;
+  padding: 8px 10px;
+  max-height: 148px;
+  overflow-y: auto;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0 7px 7px 0;
+  background: var(--hover);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.75;
+  /* 引文是原文，缩进和换行都按原样保住 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-where {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+/* 一问一答。问句弱化（左边一道细线），把版面让给答案 */
+.ai-turn {
+  margin: 0 2px 12px;
+}
+
+.ai-turn[data-role='user'] {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.ai-turn-role {
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.ai-turn-body {
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--fg);
+  /* 模型爱用列表和空行，挤成一段就没法读了 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 等回答时的那个省略号。轻轻呼吸一下 —— 让「它在想」和「卡住了」看得出区别 */
+.ai-wait {
+  color: var(--fg-faint);
+  animation: ai-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes ai-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 还没问之前的现成问法 */
+.ai-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 2px 12px;
+}
+
+.ai-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-chip:hover {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+/* 提问行。复用搜索那套 .find-input / .find-go：同一个抽屉里两种输入框
+   长得不一样，会显得是两个不相干的东西做的 */
+.ai-ask {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0 2px 4px;
+}
+
+/* ---- 设置页里的 AI 配置 ---- */
+
+.ai-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+
+.ai-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ai-field .ai-label {
+  flex: none;
+  width: 62px;
+  font-size: 12.5px;
+  color: var(--fg-faint);
+}
+
+/* 地址和模型名都很长，输入框得能伸开 */
+.ai-field .find-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-hint {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+/* 「测试连接」的结果。就地显示，因为服务端的错误原文可能有一两百字，
+   塞进右上角那条小提示会被截掉 —— 而那正是唯一能用来定位问题的东西 */
+.ai-result {
+  margin: 10px 2px 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.ai-result[data-ok='false'] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 /* ---------- 正文搜索 ---------- */
 
 .find-bar {

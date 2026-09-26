@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ComponentType, CSSProperties } from 'react'
-import type { Annotation, Book, Bookmark, LookupEntry, SystemVoice } from '../api'
+import type { Annotation, Book, Bookmark, ChatMessage, LookupEntry, SystemVoice } from '../api'
 import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
@@ -45,7 +45,7 @@ interface Props {
   onNotify: (message: string) => void
 }
 
-type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | 'find' | 'speak' | null
+type Drawer = 'toc' | 'marks' | 'notes' | 'settings' | 'find' | 'speak' | 'ai' | null
 type FlipDir = 'next' | 'prev'
 
 /**
@@ -60,6 +60,7 @@ const DRAWER_TITLE: Record<NonNullable<Drawer>, string> = {
   settings: '排版',
   find: '搜索正文',
   speak: '朗读',
+  ai: '问 AI',
 }
 
 /**
@@ -69,6 +70,47 @@ const DRAWER_TITLE: Record<NonNullable<Drawer>, string> = {
  * 也不是给人一条条看的，该做的是把关键词写具体。
  */
 const FIND_LIMIT = 300
+
+/**
+ * 发给模型的 system 提示。
+ *
+ * 三件事必须说清：**谁在问**（一个正在读书的人）、**问的是哪一段**（引文）、
+ * **要什么样的回答**。少了最后一条，模型最常见的跑偏是把引文原样复述一遍
+ * ——它看不出那到底是「问题」还是「要处理的材料」。
+ *
+ * 引文超长时截断：划满一整节的情况真会发生，而整节塞进去既慢又贵，
+ * 且对回答没什么帮助（问的多半是其中某一句）。
+ */
+const QUOTE_LIMIT = 4000
+
+function aiSystem(quote: string, chapter: string, title: string): string {
+  const where = chapter ? `《${title}》的「${chapter}」里` : `《${title}》里`
+  // 没划词也能问（顶栏那个入口就是这么进的）：这时**不能**说「划出了下面这段原文」，
+  // 更不能给一个空的【原文】块 —— 那会让模型凭空编一段出来当作引用。
+  // 说明白「没有指定原文」，它才会照问题本身回答。
+  if (!quote.trim()) {
+    return [
+      `用户正在读${where}，接下来会提问，但没有指定某一段原文。`,
+      '',
+      '回答要求：直接回答问题本身；如果问的是书里的具体内容而你没有把握，',
+      '就直说不确定，不要编造原文或情节；',
+      '除用户明确要求详细展开外，控制在 200 字以内。用中文回答。',
+    ].join('\n')
+  }
+  const body =
+    quote.length > QUOTE_LIMIT
+      ? `${quote.slice(0, QUOTE_LIMIT)}\n（后面还有很长，先截到这里）`
+      : quote
+  return [
+    `用户正在读${where}，划出了下面这段原文，接下来会围绕它提问。`,
+    '',
+    '【原文】',
+    body,
+    '',
+    '回答要求：直接回答问题本身，不要复述原文；没把握就说不确定；',
+    '除用户明确要求详细展开外，控制在 200 字以内。用中文回答。',
+  ].join('\n')
+}
 
 /**
  * 把命中的词在摘录里标出来。
@@ -154,6 +196,23 @@ const ChevronRight = ({ size = 26 }: { size?: number }) => (
     strokeLinejoin="round"
   >
     <path d="M6.1 3.5 10.6 8l-4.5 4.5" />
+  </svg>
+)
+
+/** 「发出去」——一个朝上的箭头。与搜索那颗按钮同一个尺寸体系 */
+const IconSend = () => (
+  <svg
+    viewBox="0 0 16 16"
+    width="15"
+    height="15"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.35"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M8 13.2V3.6" />
+    <path d="M4 7.4 8 3.4l4 4" />
   </svg>
 )
 
@@ -312,6 +371,27 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const [notesLoaded, setNotesLoaded] = useState(false)
   /** 笔记编辑弹层。null = 不显示 */
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null)
+
+  /**
+   * 划词「问 AI」。null = 这一轮还没问过。
+   *
+   * **刻意和 `sel` 分开存**：划词浮层在点「问 AI」之后就该收起来，而问答要留在
+   * 抽屉里继续 —— 两者生命周期不同，绑成一个状态就得同步生死，
+   * 迟早出现「浮层一关，答案也没了」。
+   */
+  const [ai, setAi] = useState<{
+    /** 被问的那段原文。作为引文发出去 */
+    quote: string
+    /** 提问时所在的章节，一并当上下文 */
+    chapter: string
+    /** 已有的问答轮次。**不含 system** —— 那条每次现拼，换了引文立刻生效 */
+    turns: ChatMessage[]
+    /** 输入框里正在打的字 */
+    draft: string
+    busy: boolean
+    /** 上一次失败的原因。原样显示服务端的话，不翻译成「请求失败」 */
+    error: string
+  } | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -1017,6 +1097,102 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     })
   }
 
+  /**
+   * 从划词浮层点进「问 AI」。
+   *
+   * 这条路的门槛是**得有一段选中的文字**。刻意不要求 CFI 锚点 ——
+   * 所以 PDF / TXT 这些给不出定位的格式照样能问：问的是「这段话」而不是「这一处」，
+   * 而「划了词才能问」这个限制本来就够自然，不必再叠一层格式门槛。
+   *
+   * 注意它会**新开一轮**（清掉上面的问答）：换了引文就是换了话题，
+   * 把上一段的对话带进来只会串味。
+   */
+  const askAi = useCallback(() => {
+    const cur = sel
+    if (!cur?.excerpt) return
+    setSel(null) // 浮层收起，视线交给抽屉
+    setDrawer('ai')
+    setAi({
+      quote: cur.excerpt,
+      chapter: cur.anchor?.chapter ?? '',
+      turns: [],
+      draft: '',
+      busy: false,
+      error: '',
+    })
+  }, [sel])
+
+  /**
+   * 顶栏那个「问 AI」入口。
+   *
+   * **已经聊过的会话原样恢复**，不重置 —— 用户关掉面板多半只是想腾出地方看书，
+   * 回来时他要的是「接着刚才那句问」，而不是重新划一次词。
+   * 只有从没进过（`ai` 还是 null）时才开一个空会话，此时没有引文也能直接问。
+   *
+   * 这里之所以要能创建空会话：顶栏是常驻入口，不像划词浮层那样自带一段原文。
+   * 点进来只看到一句「去划一段文字」，等于把这个入口做成死的。
+   */
+  const openAi = useCallback(() => {
+    setDrawer('ai')
+    setAi((now) =>
+      now ?? { quote: '', chapter: '', turns: [], draft: '', busy: false, error: '' },
+    )
+  }, [])
+
+  /**
+   * 提问（追问走的也是它）。
+   *
+   * 引文和书名**每次现拼进 system**，不塞进历史：这样追问时模型照样看得见原文，
+   * 而用户重新划一段再问时，也不会和上一轮的引文串味。
+   */
+  const sendAi = useCallback(
+    async (question?: string) => {
+      if (!ai || ai.busy) return
+      const q = (question ?? ai.draft).trim()
+      if (!q) return
+      if (!prefs.aiBase.trim()) {
+        setAi({
+          ...ai,
+          error: '还没配服务地址。去「设置 → AI 随手问」点一个预设填好地址，再粘上自己的 Key。',
+        })
+        return
+      }
+      setAi({ ...ai, draft: '', busy: true, error: '' })
+      try {
+        const answer = await api.aiChat({
+          base: prefs.aiBase,
+          key: prefs.aiKey,
+          model: prefs.aiModel,
+          messages: [
+            { role: 'system', content: aiSystem(ai.quote, ai.chapter, book.title) },
+            ...ai.turns,
+            { role: 'user', content: q },
+          ],
+        })
+        // 用函数式更新：请求在路上时用户可能已经重新划词问了另一段，
+        // 直接展开闭包里的 ai 会把那一轮覆盖掉
+        setAi((now) =>
+          now
+            ? {
+                ...now,
+                busy: false,
+                turns: [
+                  ...now.turns,
+                  { role: 'user', content: q },
+                  { role: 'assistant', content: answer },
+                ],
+              }
+            : now,
+        )
+      } catch (e) {
+        setAi((now) =>
+          now ? { ...now, busy: false, error: e instanceof Error ? e.message : String(e) } : now,
+        )
+      }
+    },
+    [ai, book.title, prefs.aiBase, prefs.aiKey, prefs.aiModel],
+  )
+
   const removeAnnotation = async (id: number) => {
     try {
       await api.deleteAnnotation(id)
@@ -1258,6 +1434,21 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             >
               笔记{notes.length > 0 && <span className="tb-count">{notes.length}</span>}
             </button>
+            {/* 「问 AI」的常驻入口。原先只有划词浮层里那一个入口 ——
+                面板一关就再也找不回来（浮层要先划线才出）。
+                点开时**不重置会话**，关掉再回来是接着问，不是从头问。 */}
+            <button
+              className="tb-btn"
+              data-on={drawer === 'ai'}
+              title={
+                prefs.aiBase.trim()
+                  ? '就着划出的原文问 AI；没划词也能直接问（同一个入口）'
+                  : '还没配服务地址：设置 → AI 随手问'
+              }
+              onClick={() => (drawer === 'ai' ? setDrawer(null) : openAi())}
+            >
+              问 AI
+            </button>
             {/* 三个状态一句话说清：空闲=朗读、在念=暂停、暂停=继续。
                 文案跟着**播放器的真实状态**走，不是跟着面板开没开 ——
                 这样即使面板关着，也能从这儿一眼看出「还在念」。 */}
@@ -1425,6 +1616,20 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 // 直说，而不是给一个按下去没反应的按钮。
                 <span className="sel-label">这个格式还不支持划线</span>
               )}
+              {/* 「问 AI」放在锚点分支**外面**：它只要有一段选中的文字就能问，
+                  不需要 CFI 定位 —— 所以 PDF / TXT 上它照样在，
+                  和高亮 / 写笔记那两个的可用范围本来就不一样 */}
+              <button
+                className="sel-act"
+                onClick={askAi}
+                title={
+                  prefs.aiBase
+                    ? '就着这段文字问 AI'
+                    : '还没配置 —— 点了会告诉你去哪儿填'
+                }
+              >
+                问 AI
+              </button>
               <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
                 ×
               </button>
@@ -1808,6 +2013,106 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                   )}
                 </div>
               )}
+
+              {drawer === 'ai' &&
+                (ai ? (
+                  <>
+                    {/* 状态行只管三件事：在等、出错了、还是可以接着问。
+                        出错时**原样显示服务端的话**（invalid api key / model not found /
+                        余额不足），因为那才是用户唯一能拿去定位问题的东西；
+                        把它翻译成「请求失败」，等于把最有用的线索扔了 */}
+                    <p className="ai-stat" data-err={ai.error ? 'true' : 'false'}>
+                      {ai.busy
+                        ? '正在问…'
+                        : ai.error
+                          ? ai.error
+                          : ai.turns.length
+                            ? '接着问就行，它记得上面聊过的'
+                            : ai.quote
+                              ? '就着下面这段原文问它'
+                              : '直接问就行；先划一段原文再问，它会答得更准'}
+                    </p>
+
+                    {/* 引文摆出来，让用户随时能确认「问的是哪一段」。
+                        划了一整段时会很高，所以限高 + 内部滚动，别把面板撑爆。
+                        没引文（从顶栏直接进来）时整块不渲染 —— 留一个空框在那儿，
+                        用户会以为加载坏了 */}
+                    {ai.quote && (
+                      <div className="ai-quote">
+                        {ai.quote}
+                        {ai.chapter && <span className="ai-where">—— {ai.chapter}</span>}
+                      </div>
+                    )}
+
+                    {ai.turns.map((m, i) => (
+                      <div className="ai-turn" key={i} data-role={m.role}>
+                        <div className="ai-turn-role">{m.role === 'user' ? '你' : 'AI'}</div>
+                        <div className="ai-turn-body">{m.content}</div>
+                      </div>
+                    ))}
+                    {ai.busy && (
+                      <div className="ai-turn" data-role="assistant">
+                        <div className="ai-turn-role">AI</div>
+                        <div className="ai-turn-body ai-wait">…</div>
+                      </div>
+                    )}
+
+                    {/* 还没问之前给几个现成的问法 —— 「划了词之后能拿它干什么」
+                        不是每个用户都会自己想到，空面板只会让人不知道该打什么字。
+                        这三个问法**全都依赖那段引文**，所以没引文时不给：
+                        点了只会得到一段解释不了任何东西的回答 */}
+                    {!ai.turns.length && !ai.busy && ai.quote && (
+                      <div className="ai-quick">
+                        {['这段话在说什么？', '逐句解释一下', '有什么言外之意？'].map((q) => (
+                          <button key={q} className="ai-chip" onClick={() => void sendAi(q)}>
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="ai-ask">
+                      <input
+                        className="find-input"
+                        value={ai.draft}
+                        placeholder={ai.turns.length ? '接着问…' : '也可以自己打字问…'}
+                        disabled={ai.busy}
+                        onChange={(e) =>
+                          setAi((now) => (now ? { ...now, draft: e.target.value } : now))
+                        }
+                        onCompositionStart={() => {
+                          composing.current = true
+                        }}
+                        onCompositionEnd={() => {
+                          composing.current = false
+                          composeEndAt.current = Date.now()
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter') return
+                          // 与两处搜索同一个坑：中文输入法敲完拼音按回车是**选词**，
+                          // 不是发送；而 Windows 上 compositionend 还会抢在 keydown 之前，
+                          // 所以 isComposing 之外再留一个 150ms 的窗口兜底
+                          if (e.nativeEvent.isComposing || composing.current) return
+                          if (Date.now() - composeEndAt.current < 150) return
+                          e.preventDefault()
+                          void sendAi()
+                        }}
+                      />
+                      <button
+                        className="find-go"
+                        onClick={() => void sendAi()}
+                        disabled={ai.busy || !ai.draft.trim()}
+                        title="发送（回车）"
+                      >
+                        <IconSend />
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="ai-stat">
+                    划一段文字，点浮层上的「问 AI」问它；也可以直接用顶栏的「问 AI」开一段问答。
+                  </p>
+                ))}
 
               {drawer === 'settings' && (
                 <div className="group">
