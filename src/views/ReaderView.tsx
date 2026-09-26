@@ -1406,29 +1406,13 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             {/* ---- 第一组：**改变当前这本书怎么看 / 怎么念**的开关 ----
                 与后面那排「打开某个面板」的入口不是一类，所以前后各一条竖线隔开。
 
-                「双页」写的是**当前生效**的那一方（滚动模式下没有对开，故禁用）；
-                「我的排版」同理 —— 精排过的书（诗集、图文、有版式设计的）想还原作者
-                意图就切「原书排版」，扫出来的粗糙 EPUB 留着「我的排版」；
+                「我的排版」写的是**当前生效**的那一方 —— 精排过的书（诗集、图文、
+                有版式设计的）想还原作者意图就切「原书排版」，扫出来的粗糙 EPUB
+                留着「我的排版」；
                 「朗读」三个状态一句话说清：空闲=朗读、在念=暂停、暂停=继续，
                 文案跟着**播放器的真实状态**走、不是跟着面板开没开 ——
                 这样即使面板关着，也能从这儿一眼看出「还在念」。 */}
             <span className="tb-sep" aria-hidden />
-            <button
-              className="tb-btn"
-              data-on={prefs.readerMode === 'paginated' && prefs.spread}
-              disabled={prefs.readerMode !== 'paginated'}
-              title={
-                prefs.readerMode !== 'paginated'
-                  ? '滚动模式下没有对开'
-                  : prefs.spread
-                    ? '切到单页'
-                    : '切到双页对开'
-              }
-              onClick={() => update({ spread: !prefs.spread })}
-            >
-              <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
-              {prefs.spread ? '双页' : '单页'}
-            </button>
             <button
               className="tb-btn"
               data-on={prefs.bookStyle}
@@ -1494,6 +1478,27 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               onClick={() => setDrawer(drawer === 'settings' ? null : 'settings')}
             >
               排版
+            </button>
+            {/* ---- 第三组：翻页形态（只有这一件）----
+                「双页」原先和「我的排版 / 朗读」挤在第一组，现在单独放到最右。
+                整个顶栏的右半边从「改变这本书本身」→「打开某个面板」
+                →「怎么看这一页」排下来，越靠右越是**当下这一屏**的事。 */}
+            <span className="tb-sep" aria-hidden />
+            <button
+              className="tb-btn"
+              data-on={prefs.readerMode === 'paginated' && prefs.spread}
+              disabled={prefs.readerMode !== 'paginated'}
+              title={
+                prefs.readerMode !== 'paginated'
+                  ? '滚动模式下没有对开'
+                  : prefs.spread
+                    ? '切到单页'
+                    : '切到双页对开'
+              }
+              onClick={() => update({ spread: !prefs.spread })}
+            >
+              <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
+              {prefs.spread ? '双页' : '单页'}
             </button>
           </>
         }
