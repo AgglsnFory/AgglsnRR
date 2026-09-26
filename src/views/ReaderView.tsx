@@ -216,7 +216,7 @@ const IconSend = () => (
   </svg>
 )
 
-/** 顶栏的搜索按钮只有图标 —— 那里已经排了七个按钮，再加两个字就挤了 */
+/** 顶栏的搜索按钮只有图标 —— 那里已经排了一整排按钮，再加两个字就挤了 */
 const IconSearch = ({ size = 14 }: { size?: number }) => (
   <svg
     viewBox="0 0 16 16"
@@ -1375,30 +1375,20 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       <TitleBar
         surface="desk"
         hidden={!chromeOn}
-        center={title}
         left={
           <>
             <button className="tb-btn" onClick={close} title="返回书库（Esc）">
               <ChevronLeft />
               书库
             </button>
-            {/* 「我的排版」放在这儿（书库之后），因为它是个**当前状态开关**，
-                不是「打开某个面板」—— 右侧那一排全是面板入口，混进去容易点错。
-                按钮上写的是**当前生效**的那一方，与「双页/单页」同一个套路：
-                精排过的书（诗集、图文、有版式设计的）想还原作者意图就切「原书排版」，
-                扫出来的粗糙 EPUB 留着「我的排版」。 */}
-            <button
-              className="tb-btn"
-              data-on={prefs.bookStyle}
-              title={
-                prefs.bookStyle
-                  ? '现在用电子书自带的字号/行距/字体，点一下换回你自己调的'
-                  : '现在用你调的字号/行距/字体，点一下换回电子书自带的'
-              }
-              onClick={() => update({ bookStyle: !prefs.bookStyle })}
-            >
-              {prefs.bookStyle ? '原书排版' : '我的排版'}
-            </button>
+            {/* 书名紧跟「书库」（原先在顶栏正中绝对居中，后来一度跟在「我的排版」后面 ——
+                那个开关已搬到右侧那一组里去了）。
+                居中时它两边都要留白，长书名（书名 + 作者常常几十个字）跟右侧那排互相挤；
+                靠左就只剩右边一个方向要收缩。宽度上限 30%、超出省略，
+                全名靠 `title` 悬停看，样式在 `.tb-book`。 */}
+            <span className="tb-book" title={title}>
+              {title}
+            </span>
           </>
         }
         right={
@@ -1413,6 +1403,55 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             >
               <IconSearch />
             </button>
+            {/* ---- 第一组：**改变当前这本书怎么看 / 怎么念**的开关 ----
+                与后面那排「打开某个面板」的入口不是一类，所以前后各一条竖线隔开。
+
+                「双页」写的是**当前生效**的那一方（滚动模式下没有对开，故禁用）；
+                「我的排版」同理 —— 精排过的书（诗集、图文、有版式设计的）想还原作者
+                意图就切「原书排版」，扫出来的粗糙 EPUB 留着「我的排版」；
+                「朗读」三个状态一句话说清：空闲=朗读、在念=暂停、暂停=继续，
+                文案跟着**播放器的真实状态**走、不是跟着面板开没开 ——
+                这样即使面板关着，也能从这儿一眼看出「还在念」。 */}
+            <span className="tb-sep" aria-hidden />
+            <button
+              className="tb-btn"
+              data-on={prefs.readerMode === 'paginated' && prefs.spread}
+              disabled={prefs.readerMode !== 'paginated'}
+              title={
+                prefs.readerMode !== 'paginated'
+                  ? '滚动模式下没有对开'
+                  : prefs.spread
+                    ? '切到单页'
+                    : '切到双页对开'
+              }
+              onClick={() => update({ spread: !prefs.spread })}
+            >
+              <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
+              {prefs.spread ? '双页' : '单页'}
+            </button>
+            <button
+              className="tb-btn"
+              data-on={prefs.bookStyle}
+              title={
+                prefs.bookStyle
+                  ? '现在用电子书自带的字号/行距/字体，点一下换回你自己调的'
+                  : '现在用你调的字号/行距/字体，点一下换回电子书自带的'
+              }
+              onClick={() => update({ bookStyle: !prefs.bookStyle })}
+            >
+              {prefs.bookStyle ? '原书排版' : '我的排版'}
+            </button>
+            <button
+              className="tb-btn"
+              data-on={speakState !== 'idle'}
+              disabled={!nav?.speechSource}
+              title={nav?.speechSource ? '从正在看的地方开始朗读' : '这个格式还不支持朗读'}
+              onClick={toggleSpeak}
+            >
+              {speakState === 'speaking' ? '暂停' : speakState === 'paused' ? '继续' : '朗读'}
+            </button>
+            <span className="tb-sep" aria-hidden />
+            {/* ---- 第二组：面板入口 ---- */}
             <button
               className="tb-btn"
               data-on={drawer === 'toc'}
@@ -1449,38 +1488,6 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             >
               问 AI
             </button>
-            {/* 三个状态一句话说清：空闲=朗读、在念=暂停、暂停=继续。
-                文案跟着**播放器的真实状态**走，不是跟着面板开没开 ——
-                这样即使面板关着，也能从这儿一眼看出「还在念」。 */}
-            <button
-              className="tb-btn"
-              data-on={speakState !== 'idle'}
-              disabled={!nav?.speechSource}
-              title={nav?.speechSource ? '从正在看的地方开始朗读' : '这个格式还不支持朗读'}
-              onClick={toggleSpeak}
-            >
-              {speakState === 'speaking' ? '暂停' : speakState === 'paused' ? '继续' : '朗读'}
-            </button>
-            <button className="tb-btn" onClick={() => void addMark()}>
-              标记
-            </button>
-            <button
-              className="tb-btn"
-              data-on={prefs.readerMode === 'paginated' && prefs.spread}
-              disabled={prefs.readerMode !== 'paginated'}
-              title={
-                prefs.readerMode !== 'paginated'
-                  ? '滚动模式下没有对开'
-                  : prefs.spread
-                    ? '切到单页'
-                    : '切到双页对开'
-              }
-              onClick={() => update({ spread: !prefs.spread })}
-            >
-              <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
-              {prefs.spread ? '双页' : '单页'}
-            </button>
-            {/* 「原书排版 / 我的排版」搬到左边「书库」后面了，理由见那边 */}
             <button
               className="tb-btn"
               data-on={drawer === 'settings'}
@@ -1809,27 +1816,42 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                   ))
                 ))}
 
-              {drawer === 'marks' &&
-                (marks.length === 0 ? (
-                  <p className="drawer-note">还没有书签。读到要紧处点「标记」。</p>
-                ) : (
-                  marks.map((m) => (
-                    <div key={m.id} className="mark-row">
-                      <button
-                        className="toc-item"
-                        onClick={() => {
-                          nav?.goTo(m.locator)
-                          setDrawer(null)
-                        }}
-                      >
-                        {`${Math.round(m.percent * 100)}% · ${new Date(m.createdAt).toLocaleString('zh-CN')}`}
-                      </button>
-                      <button className="tb-btn" onClick={() => void removeMark(m.id)}>
-                        删除
-                      </button>
-                    </div>
-                  ))
-                ))}
+              {drawer === 'marks' && (
+                <>
+                  {/* 「添加书签」原先在顶栏单占一个按钮（叫「标记」）。
+                      它跟这个面板本来就是同一件事的两半 —— 一个加、一个看，
+                      分在两处时用户得先知道「标记」就是加书签。
+                      放在列表**前面**：一条书签都没有的时候它是唯一能做的事，
+                      排在空列表下面就没道理了。 */}
+                  <div className="mark-add">
+                    <button className="btn" onClick={() => void addMark()}>
+                      添加书签
+                    </button>
+                    <span className="mark-add-tip">记住现在这一页</span>
+                  </div>
+
+                  {marks.length === 0 ? (
+                    <p className="drawer-note">还没有书签。读到要紧处，点上面的「添加书签」。</p>
+                  ) : (
+                    marks.map((m) => (
+                      <div key={m.id} className="mark-row">
+                        <button
+                          className="toc-item"
+                          onClick={() => {
+                            nav?.goTo(m.locator)
+                            setDrawer(null)
+                          }}
+                        >
+                          {`${Math.round(m.percent * 100)}% · ${new Date(m.createdAt).toLocaleString('zh-CN')}`}
+                        </button>
+                        <button className="tb-btn" onClick={() => void removeMark(m.id)}>
+                          删除
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
 
               {drawer === 'notes' &&
                 (notes.length === 0 ? (

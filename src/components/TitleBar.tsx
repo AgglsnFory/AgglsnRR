@@ -90,9 +90,13 @@ export default function TitleBar({
         {left}
       </div>
 
-      <div className="titlebar-title" data-tauri-drag-region title={center}>
-        {center}
-      </div>
+      {/* center 空着就整块不渲染 —— 阅读态的书名已经改走 `left`（跟在左侧按钮后面），
+          留一个空的绝对定位块在那儿只是白占一份 DOM */}
+      {center && (
+        <div className="titlebar-title" data-tauri-drag-region title={center}>
+          {center}
+        </div>
+      )}
 
       <div className="titlebar-right">
         <div className="titlebar-actions">{right}</div>

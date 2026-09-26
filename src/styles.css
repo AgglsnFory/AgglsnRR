@@ -438,6 +438,33 @@ select {
   pointer-events: none;
 }
 
+/* 阅读态的书名。跟在左侧「书库」后面，不再绝对居中。
+   **宽度上限 30%** —— 书名带作者常常几十个字，不封顶就会把右侧那排面板入口
+   挤出画面。放不下就省略，全名靠 `title` 悬停看。
+   限宽用 vw 而不是 %：百分比是相对 `.titlebar-left`，而那个容器的宽度会随
+   右侧按钮的增减变化，那就不是「整个版面（顶栏）的 30%」了 —— 窗口即视口，
+   vw 才是按整条顶栏算的。 */
+.tb-book {
+  /* 0 1 auto = 按内容宽，但空间不够时**允许收缩**（配合下面的 overflow 出省略号）；
+     不收缩的话它会顶着右侧按钮，把那排入口挤到窗口外 */
+  flex: 0 1 auto;
+  /* 收缩到比内容还窄的前提 —— 少了它，flex 项的自动最小尺寸会把省略号顶掉 */
+  min-width: 0;
+  max-width: 30vw;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--reader-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 左侧「书库」按钮**不参与收缩**：窄窗口下该先让书名截短，
+   而不是把这个按钮压得只剩半个字（那边是唯一回书库的路） */
+.titlebar-left > .tb-btn {
+  flex: none;
+}
+
 .brand-name {
   font-size: 13px;
   font-weight: 600;
@@ -492,6 +519,18 @@ select {
   width: 26px;
   padding: 0;
   justify-content: center;
+}
+
+/* 顶栏里的分组竖线。把「改变当前这本书怎么看 / 怎么念」的那三个开关
+   跟后面那排「打开某个面板」的入口分开 —— 两类混在一起，一眼分不出点了会怎样。
+   高度 14px：跟 12px 的字差不多高，拉满整条顶栏会显得像在切分窗口。
+   前后间距 = `.titlebar-actions` 的 `gap: 2px` + 这里的 `margin: 0 3px` = 各 5px */
+.tb-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border);
 }
 
 .titlebar-actions .tb-btn[data-on='true'] {
@@ -2045,6 +2084,20 @@ select {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+/* 书签面板顶上的「添加书签」。放在列表**前面**：
+   一条书签都没有的时候它是唯一能做的事，排在空列表下面就没道理了 */
+.mark-add {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 2px 12px;
+}
+
+.mark-add-tip {
+  font-size: 11.5px;
+  color: var(--fg-faint);
 }
 
 .mark-row {
