@@ -33,7 +33,7 @@ const IMAGE_EXTS: &[&str] = &[
 /// 再往上多半是选错了文件（比如把整个电影压缩包当漫画丢进来）。
 const MAX_TOTAL: u64 = 3 * 1024 * 1024 * 1024;
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ComicPage {
     /// 相对解压目录的路径，带 `/` 分隔。前端拿它回传给 `comic_page` 取字节
@@ -41,7 +41,7 @@ pub struct ComicPage {
     pub bytes: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ComicInfo {
     /// 解压落点（`data/comic/<hash>`）。前端取页时要把它一起传回来
@@ -487,6 +487,39 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 mod tests {
     use super::*;
 
+    // ---- 真文件夹具：`tests/fixtures/comic/`，怎么造出来的见那里的 README.md ----
+    //
+    // 上面那几条验的是**逻辑**（排序表、路径清洗）。逻辑再对，也证明不了
+    // unrar 那几十个 C++ 文件真能解开一个 rar —— 所以下面这些是拿真包跑的。
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/comic")
+            .join(name)
+    }
+
+    /// 每个测试一份自己的缓存目录，互不干扰
+    fn cache_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bookshelf-comic-{tag}"));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// 原图的字节 —— 拿来跟解压结果逐字节比对
+    fn raw(name: &str) -> Vec<u8> {
+        fs::read(fixture(&format!("raw/{name}"))).unwrap()
+    }
+
+    fn names_of(info: &ComicInfo) -> Vec<String> {
+        info.pages.iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// 1..=12 页的名字，按**自然序**（10 在 9 后面）
+    fn twelve() -> Vec<String> {
+        (1..=12).map(|n| format!("{n}.png")).collect()
+    }
+
     fn sorted(names: &[&str]) -> Vec<String> {
         let mut v: Vec<String> = names.iter().map(|s| (*s).to_string()).collect();
         v.sort_by(|a, b| natural_cmp(a, b));
@@ -558,5 +591,243 @@ mod tests {
         assert_eq!(digest("abc"), digest("abc"));
         assert_ne!(digest("abc"), digest("abd"));
         assert_eq!(digest("abc").len(), 16);
+    }
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    // -----------------------------------------------------------------------
+    // 拿真包跑：上面那些验的是**逻辑**，这些验的是 unrar / zip 那两层
+    // -----------------------------------------------------------------------
+
+    /// CBZ（最常见）：页数、**页序**、以及解出来的字节和原图逐字节一样
+    #[test]
+    fn cbz_unpacks_in_natural_order_and_byte_for_byte() {
+        let cache = cache_dir("cbz");
+        let info = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+
+        assert_eq!(
+            names_of(&info),
+            twelve(),
+            "页序必须是自然序 —— 字典序会把 10.png 排到 2.png 前面，整本书就乱了"
+        );
+        for (i, want) in twelve().iter().enumerate() {
+            let got = page_bytes(&info.dir, &info.pages[i].name, &cache).unwrap();
+            assert_eq!(got, raw(want), "第 {} 页的内容和原图对不上", i + 1);
+            assert_eq!(info.pages[i].bytes as usize, got.len());
+        }
+    }
+
+    /// CBR：这条是内嵌 unrar 那几十个 C++ 文件**第一次真的跑起来**
+    #[test]
+    fn rar_unpacks_the_same_way_as_zip() {
+        let cache = cache_dir("rar5");
+        let info = unpack(&fixture("pages12-rar5.cbr"), &cache).unwrap();
+
+        assert_eq!(names_of(&info), twelve());
+        assert_eq!(
+            page_bytes(&info.dir, "1.png", &cache).unwrap(),
+            raw("1.png"),
+            "RAR 解出来的第一页和原图对不上"
+        );
+        assert_eq!(
+            page_bytes(&info.dir, "12.png", &cache).unwrap(),
+            raw("12.png")
+        );
+    }
+
+    /// 子目录（卷 / 页两级）。RAR 里存的是反斜杠，前端不该看到反斜杠
+    #[test]
+    fn subdirectories_are_kept_and_normalised() {
+        for pack in ["subdirs.cbz", "subdirs-rar5.cbr"] {
+            let cache = cache_dir("subdir");
+            let info = unpack(&fixture(pack), &cache).unwrap();
+
+            assert_eq!(
+                names_of(&info),
+                strings(&[
+                    "v01/001.png",
+                    "v01/002.png",
+                    "v01/003.png",
+                    "v02/004.png",
+                    "v02/005.png"
+                ]),
+                "{pack} 的页序不对"
+            );
+            assert!(
+                info.pages.iter().all(|p| !p.name.contains('\\')),
+                "{pack} 把反斜杠漏给了前端"
+            );
+            assert_eq!(
+                page_bytes(&info.dir, "v01/001.png", &cache).unwrap(),
+                raw("v01-001.png")
+            );
+        }
+    }
+
+    /// 打包时混进来的系统垃圾不是页
+    #[test]
+    fn junk_entries_are_not_pages() {
+        let cache = cache_dir("junk");
+        let info = unpack(&fixture("junk.cbz"), &cache).unwrap();
+        assert_eq!(
+            names_of(&info),
+            strings(&["1.png", "2.png"]),
+            "Thumbs.db / readme.txt / __MACOSX/._1.png 都不该算一页"
+        );
+    }
+
+    /// Zip Slip：包里的 `../` 不许写到缓存目录外面去
+    #[test]
+    fn zip_slip_never_lands_outside_the_cache() {
+        let cache = cache_dir("slip");
+        let info = unpack(&fixture("traversal.cbz"), &cache).unwrap();
+
+        assert_eq!(
+            names_of(&info),
+            strings(&["1.png"]),
+            "带 ../ 的条目不该被当成一页"
+        );
+        // 重点不是「跳过它」，而是「确定没写出去」
+        assert!(
+            !cache.join("evil.png").exists(),
+            "`../evil.png` 写到缓存目录外面了"
+        );
+        assert!(
+            !cache.parent().unwrap().join("evil.png").exists(),
+            "`a/../../evil2.png` 跑到更上层去了"
+        );
+        let top: Vec<String> = fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top.len(), 1, "缓存目录里只该有解出来的那一层：{top:?}");
+    }
+
+    /// 盘符和 NTFS 数据流（`name:stream`）也一律拒
+    #[test]
+    fn drive_letters_and_alt_streams_are_refused() {
+        let cache = cache_dir("drive");
+        let info = unpack(&fixture("drivepath.cbz"), &cache).unwrap();
+        assert_eq!(names_of(&info), strings(&["1.png"]));
+        let top: Vec<String> = fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top.len(), 1, "{top:?}");
+    }
+
+    /// 一个图都没有的包要明说，而且不能留下半截缓存
+    #[test]
+    fn a_pack_without_images_says_so() {
+        let cache = cache_dir("noimg");
+        let e = unpack(&fixture("notacomic.cbz"), &cache).unwrap_err();
+        assert!(e.contains("没有图片"), "报错得说人话，实际是：{e}");
+        let left: Vec<_> = fs::read_dir(&cache).unwrap().filter_map(|e| e.ok()).collect();
+        assert!(left.is_empty(), "解压失败不该留残留：{left:?}");
+    }
+
+    /// 扩展名会说谎：真 RAR 挂 `.cbz`、真 ZIP 挂 `.cbr`，都得靠内容认出来
+    #[test]
+    fn a_misnamed_archive_is_sniffed_by_content() {
+        let cache = cache_dir("sniff-rar");
+        let as_cbz = unpack(&fixture("disguised.cbz"), &cache).unwrap();
+        assert_eq!(names_of(&as_cbz), twelve(), "真身是 RAR 的那本没解开");
+        assert_eq!(
+            page_bytes(&as_cbz.dir, "1.png", &cache).unwrap(),
+            raw("1.png")
+        );
+
+        let cache = cache_dir("sniff-zip");
+        let as_cbr = unpack(&fixture("disguised.cbr"), &cache).unwrap();
+        assert_eq!(names_of(&as_cbr), twelve(), "真身是 ZIP 的那本没解开");
+        assert_eq!(
+            page_bytes(&as_cbr.dir, "1.png", &cache).unwrap(),
+            raw("1.png")
+        );
+    }
+
+    /// 加密的 RAR 要直说是加密，而不是甩一句看不懂的「解压失败」
+    #[test]
+    fn an_encrypted_rar_says_it_is_encrypted() {
+        let cache = cache_dir("locked");
+        let e = unpack(&fixture("locked.cbr"), &cache).unwrap_err();
+        // 原文是「这个 RAR 加了密，读过不去」—— 断言写成 contains("加密") 会漏，
+        // 因为中间隔了个「了」。这条是测试自己写错，不是代码错
+        assert!(e.contains("加了密"), "要明说加密，而不是含糊的失败。实际是：{e}");
+        assert!(
+            !e.contains("解压「"),
+            "别退化成看不懂的「解压失败」：{e}"
+        );
+    }
+
+    /// 封面就是第一页，而不是「第一张碰到的图」
+    #[test]
+    fn cover_is_the_first_page() {
+        for pack in ["pages12.cbz", "pages12-rar5.cbr"] {
+            let (_, bytes) = cover(&fixture(pack)).unwrap();
+            assert_eq!(bytes, raw("1.png"), "{pack} 的封面不是第一页");
+        }
+        let (_, bytes) = cover(&fixture("subdirs-rar5.cbr")).unwrap();
+        assert_eq!(bytes, raw("v01-001.png"), "子目录那本挑错了封面");
+    }
+
+    /// 解过一遍就不再解；上次崩在中途留下的 `.part` 绝不能被当成缓存
+    #[test]
+    fn the_cache_is_reused_and_a_leftover_part_is_cleaned() {
+        let cache = cache_dir("cache");
+        let first = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        assert_eq!(first.pages.len(), 12);
+
+        // 往解好的目录里塞一张多余的图：第二次若重新解压，这张就没了
+        let extra = Path::new(&first.dir).join("999.png");
+        fs::write(&extra, raw("1.png")).unwrap();
+        let second = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        assert_eq!(second.dir, first.dir);
+        assert_eq!(second.pages.len(), 13, "第二次没命中缓存，又解了一遍");
+
+        // 模拟「上次解压到一半被杀」：完整目录没了，只剩一个 `.part`
+        fs::remove_dir_all(&first.dir).unwrap();
+        let key = Path::new(&first.dir)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let part = cache.join(format!("{key}.part"));
+        fs::create_dir_all(&part).unwrap();
+        fs::write(part.join("999.png"), raw("1.png")).unwrap();
+
+        let again = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        assert_eq!(again.pages.len(), 12, "`.part` 被当成了缓存，或者残留没清干净");
+        assert!(!part.exists(), "解完之后 `.part` 该被收走");
+    }
+
+    /// 关书清缓存：只清自己那一层，而且清两遍不报错
+    #[test]
+    fn drop_cache_only_touches_its_own_folder() {
+        let cache = cache_dir("drop");
+        let info = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        assert!(Path::new(&info.dir).is_dir());
+
+        drop_cache(&info.dir, &cache).unwrap();
+        assert!(!Path::new(&info.dir).exists());
+        // 关书时清一次、启动时又扫一次，第二次必然找不到
+        drop_cache(&info.dir, &cache).unwrap();
+
+        // 不许顺着路径删别的地方
+        assert!(drop_cache(&info.dir, Path::new("C:/")).is_err());
+        assert!(page_bytes(&info.dir, "1.png", &cache).is_err());
+    }
+
+    /// 取页时也要挡住路径穿透
+    #[test]
+    fn page_bytes_refuses_to_read_outside_the_cache() {
+        let cache = cache_dir("page");
+        let info = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        assert!(page_bytes(&info.dir, "../evil.png", &cache).is_err());
+        assert!(page_bytes(&info.dir, "1.png", Path::new("C:/")).is_err());
     }
 }

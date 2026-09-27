@@ -1687,4 +1687,198 @@ mod tests {
         assert_eq!(s.total_seconds, 0);
         assert!(s.top_books.is_empty());
     }
+
+    // -----------------------------------------------------------------------
+    // 版本迁移
+    //
+    // 这是用户**更新应用之后第一次开库**必经的一步，而在此之前一次都没测过 ——
+    // 内存库是自己从头建表的，走不到 upgrade 那条分支里。
+    // v4 又是这个项目第一次用 ALTER TABLE，风险全在这儿。
+    // -----------------------------------------------------------------------
+
+    /// 一个真的库文件（不是内存库）：`user_version` 与 ALTER 都是落到磁盘上的行为
+    fn temp_db(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("bookshelf-db-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("bookshelf.db")
+    }
+
+    /// 按某个版本建一个**真**库文件，并塞上那个年代会有的数据
+    fn old_db(path: &Path, version: i64) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        if version >= 2 {
+            conn.execute_batch(SCHEMA_V2).unwrap();
+        }
+        if version >= 3 {
+            conn.execute_batch(SCHEMA_V3).unwrap();
+        }
+        conn.execute_batch(&format!("PRAGMA user_version = {version}"))
+            .unwrap();
+
+        conn.execute(
+            "INSERT INTO books (id, path, format, title, author, size, mtime, added_at) \
+             VALUES (1, 'a.epub', 'epub', '夜色', '某人', 12345, 999, 100)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO progress (book_id, locator, percent, updated_at) \
+             VALUES (1, 'cfi-a', 0.42, 500)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (id, book_id, locator, label, percent, created_at) \
+             VALUES (1, 1, 'cfi-b', '这里', 0.5, 600)",
+            [],
+        )
+        .unwrap();
+        if version >= 3 {
+            conn.execute("INSERT INTO tags (id, name, created_at) VALUES (1, '科幻', 700)", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO book_tags (book_id, tag_id, added_at) VALUES (1, 1, 700)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO annotations \
+                   (id, book_id, locator, excerpt, note, created_at, updated_at) \
+                 VALUES (1, 1, 'cfi-c', '摘一句', '想法', 800, 800)",
+                [],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO settings (key, value) VALUES ('theme', 'sepia')", [])
+            .unwrap();
+    }
+
+    /// v3 的老库用真正那扇门打开：升到 v4、老数据一条不少、新加的东西真能用
+    #[test]
+    fn opening_an_old_v3_database_upgrades_it_without_losing_anything() {
+        let path = temp_db("upgrade-v3");
+        old_db(&path, 3);
+
+        let conn = open(&path).unwrap();
+
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4, "v3 的库没升到 v4");
+
+        let one = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(one("SELECT COUNT(*) FROM books WHERE id = 1"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM progress WHERE book_id = 1"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM bookmarks WHERE book_id = 1"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM book_tags WHERE book_id = 1"), 1);
+        assert_eq!(one("SELECT COUNT(*) FROM annotations WHERE book_id = 1"), 1);
+        let title: String = conn
+            .query_row("SELECT title FROM books WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "夜色");
+        let pct: f64 = conn
+            .query_row("SELECT percent FROM progress WHERE book_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pct, 0.42, "阅读进度在迁移里被动了");
+        let theme: String = conn
+            .query_row("SELECT value FROM settings WHERE key = 'theme'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(theme, "sepia", "设置项在迁移里丢了");
+
+        // 新加的东西真能用 —— 不是「列建了但写不进去」
+        conn.execute(
+            "UPDATE books SET hash = 'h1', hash_size = 12345, hash_mtime = 999 WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE bookmarks SET uid = 'u1' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE annotations SET uid = 'u2' WHERE id = 1", []).unwrap();
+        conn.execute(
+            "INSERT INTO sync_tombstones (kind, uid, deleted_at) VALUES ('bookmark', 'u9', 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    /// 升到一半被杀：列加上了、版本号还没写。下次开库要能接着做完，
+    /// 而不是报 `duplicate column name` 把整库报废
+    #[test]
+    fn a_half_finished_migration_can_be_resumed() {
+        let path = temp_db("half-done");
+        old_db(&path, 3);
+        // 手工摆出那次中断现场：v4 的列加了一部分，user_version 还停在 3
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("ALTER TABLE books ADD COLUMN hash TEXT").unwrap();
+            conn.execute_batch("ALTER TABLE bookmarks ADD COLUMN uid TEXT").unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4, "半途中断的迁移没有接着做完");
+        let cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(books)").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        assert_eq!(
+            cols.iter().filter(|c| c.as_str() == "hash").count(),
+            1,
+            "books.hash 被加了两次 —— 真机上这就是「库打不开」"
+        );
+        for want in ["hash_size", "hash_mtime"] {
+            assert!(cols.iter().any(|c| c == want), "缺列：{want}");
+        }
+        let title: String = conn
+            .query_row("SELECT title FROM books WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "夜色");
+    }
+
+    /// v1 的老库也要能一路跳到 v4（跨版本，不是只升一级）
+    #[test]
+    fn opening_a_v1_database_walks_all_the_way_up() {
+        let path = temp_db("upgrade-v1");
+        old_db(&path, 1);
+        let conn = open(&path).unwrap();
+
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
+        for table in ["book_fts", "tags", "reading_sessions", "annotations", "sync_tombstones"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "v1 升上来之后缺表：{table}");
+        }
+        let title: String = conn
+            .query_row("SELECT title FROM books WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "夜色");
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    /// 再开一次不能再跑一遍升级（跑过了就跳过），数据也不该动
+    #[test]
+    fn opening_the_same_database_twice_changes_nothing() {
+        let path = temp_db("twice");
+        old_db(&path, 3);
+        drop(open(&path).unwrap());
+
+        let conn = open(&path).unwrap();
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
 }
