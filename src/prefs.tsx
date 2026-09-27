@@ -106,6 +106,17 @@ export interface Prefs {
   aiBase: string
   aiKey: string
   aiModel: string
+  /**
+   * 多设备同步的目录。空串 = 还没开同步。
+   *
+   * 这是一个**网盘客户端正在同步的文件夹**（坚果云 / OneDrive / iCloud Drive…）。
+   * 每台设备只往里面写自己那一个 `device-*.json`，别人的只读不改，
+   * 所以不需要任何服务器，也就没有「服务停了同步就断」这回事 ——
+   * 网盘照常传文件，我们各写各的。见 `src-tauri/src/sync.rs`。
+   *
+   * 这个值是**每台设备自己的**，不在同步范围内（同步目录不可能自己同步自己）。
+   */
+  syncDir: string
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -146,6 +157,9 @@ export const DEFAULT_PREFS: Prefs = {
   aiBase: '',
   aiKey: '',
   aiModel: '',
+  // 空串 = 没开同步。不猜一个「像那么回事」的目录：同步涉及把阅读记录写到
+  // 用户自己的网盘里去，必须是用户明确选了一个目录才开始
+  syncDir: '',
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {

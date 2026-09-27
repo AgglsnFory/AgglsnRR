@@ -9,6 +9,7 @@ mod markup;
 mod mobi;
 mod scanner;
 mod search;
+mod sync;
 mod text;
 mod tts;
 
@@ -661,6 +662,8 @@ fn add_bookmark(
 #[tauri::command]
 fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Res<()> {
     let conn = db_lock(&state)?;
+    // 先挂牌再删：删完那行就没了，uid 再也推不出来（见 sync::note_bookmark_deleted）
+    sync::note_bookmark_deleted(&conn, bookmark_id).map_err(err)?;
     db::delete_bookmark(&conn, bookmark_id).map_err(err)
 }
 
@@ -722,6 +725,9 @@ fn rename_tag(state: State<'_, AppState>, id: i64, name: String) -> Res<Vec<db::
 #[tauri::command]
 fn delete_tag(state: State<'_, AppState>, id: i64) -> Res<Vec<db::Tag>> {
     let conn = db_lock(&state)?;
+    // 先挂牌：标签行一删，book_tags 跟着级联没了，那时再想知道
+    // 「哪些书曾挂着它」就无从查起（见 sync::note_tag_deleted）
+    sync::note_tag_deleted(&conn, id).map_err(err)?;
     db::delete_tag(&conn, id).map_err(err)?;
     db::list_tags(&conn).map_err(err)
 }
@@ -734,6 +740,8 @@ fn set_book_tags(state: State<'_, AppState>, book_id: i64, tags: Vec<String>) ->
         cleaned.push(clean_tag_name(raw)?);
     }
     let conn = db_lock(&state)?;
+    // 同步要知道「哪个标签被去掉了」，而整体替换本身看不出差集 —— 先记下来
+    sync::note_booktags_replaced(&conn, book_id, &cleaned).map_err(err)?;
     db::set_book_tags(&conn, book_id, &cleaned).map_err(err)?;
     db::list_tags(&conn).map_err(err)
 }
@@ -851,6 +859,8 @@ fn set_annotation_color(state: State<'_, AppState>, id: i64, color: Option<Strin
 #[tauri::command]
 fn delete_annotation(state: State<'_, AppState>, id: i64) -> Res<()> {
     let conn = db_lock(&state)?;
+    // 先挂牌再删：删完那行就没了，uid 再也推不出来（见 sync::note_annotation_deleted）
+    sync::note_annotation_deleted(&conn, id).map_err(err)?;
     db::delete_annotation(&conn, id).map_err(err)
 }
 
@@ -953,6 +963,83 @@ fn comic_close(state: State<'_, AppState>, dir: String) -> Res<()> {
 #[tauri::command]
 async fn ai_chat(args: ai::AiChatArgs) -> Res<String> {
     ai::chat(args).await
+}
+
+// ---------------------------------------------------------------------------
+// 多设备同步
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct FingerprintReport {
+    /// 这一趟算好了几本
+    done: usize,
+    /// 还剩几本没指纹（这趟跑完仍未算的，含读失败的）
+    left: usize,
+    /// 没能算的书与原因
+    problems: Vec<IndexProblem>,
+}
+
+/// 给还没指纹的书算内容指纹。
+///
+/// 为什么和「同步」分成两步：这一步要**读全文**，一本几百 MB 的漫画合集
+/// 就是好几秒。而「同步」用户是按一下指望它立刻出结果的 —— 混在一起，
+/// 按一下等十秒，谁也说不清是慢还是卡死了。分开之后点同步永远快，
+/// 慢的这一趟单独有进度和结果。
+///
+/// ⚠️ **不持书库锁去读文件**：读一本几百 MB 的漫画要好几秒，持着锁会让
+/// 整个界面（书库刷新、保存阅读进度）一起卡住。所以先列名单、放开锁、
+/// 一本一本地算，算完再短暂上锁写回 —— 和 `build_index` 是同一套写法。
+#[tauri::command(async)]
+fn sync_fingerprint(state: State<'_, AppState>) -> Res<FingerprintReport> {
+    let todo = {
+        let conn = db_lock(&state)?;
+        sync::books_without_hash(&conn).map_err(err)?
+    };
+
+    let mut report = FingerprintReport::default();
+    for (id, path, size, mtime) in todo {
+        match sync::fingerprint(Path::new(&path)) {
+            Ok(hash) => {
+                // 记的是**库里那份** size/mtime，不是刚 stat 到的实际值。
+                // 必须同一套口径，否则「要不要重算」永远判为真 ——
+                // 每次同步重读全库，且永远算不完（见 `sync::books_without_hash`）
+                let conn = db_lock(&state)?;
+                sync::set_book_hash(&conn, id, &hash, size, mtime).map_err(err)?;
+                report.done += 1;
+            }
+            Err(reason) => {
+                let title = {
+                    let conn = db_lock(&state)?;
+                    db::get_book(&conn, id).ok().flatten().map(|b| b.title)
+                }
+                .unwrap_or_else(|| path.clone());
+                report.problems.push(IndexProblem { title, reason });
+            }
+        }
+    }
+
+    let conn = db_lock(&state)?;
+    report.left = sync::books_without_hash(&conn).map_err(err)?.len();
+    Ok(report)
+}
+
+/// 只看不写地读一遍同步目录：有哪些设备、本机缺哪几本书。
+///
+/// 「不写」指的是**不往同步目录里写任何东西** —— 设置页一打开就跑它，
+/// 那时候用户只是在看，不该让他的网盘里凭空多出一个文件。
+/// （库内部该做的补写照做，比如给老记录补 uid，那是幂等的本地记账。）
+#[tauri::command]
+fn sync_status(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
+    let conn = db_lock(&state)?;
+    sync::status(&conn, Path::new(&dir))
+}
+
+/// 走一遍同步：读所有设备的状态 → 合并 → 回写本机 → 写回自己那份。
+#[tauri::command]
+fn sync_run(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
+    let conn = db_lock(&state)?;
+    sync::run(&conn, Path::new(&dir))
 }
 
 /// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
@@ -1064,6 +1151,9 @@ pub fn run() {
             comic_page,
             comic_close,
             ai_chat,
+            sync_fingerprint,
+            sync_status,
+            sync_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

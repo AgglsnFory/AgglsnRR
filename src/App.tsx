@@ -109,6 +109,35 @@ export default function App() {
     refresh().catch((e) => setBootError(e instanceof Error ? e.message : String(e)))
   }, [refresh])
 
+  /**
+   * 自动同步：开应用时拉一次，关上一本书之后再拉一次。
+   *
+   * 没有这一步，「多设备同步」就是个半成品 —— 设置页里那个按钮，
+   * 谁也不会在读书前后专门去点一下。进度同步的价值恰恰在于**不用想它**。
+   *
+   * 静默失败：网盘目录还没挂上、另一台没开机、目录暂时被占用，都是常事，
+   * 不该每次开应用都弹一条错把人吓一下。真出问题的原话留在设置页的
+   * 同步区块里**就地显示**（那里有全文，比一条 toast 有用）。
+   */
+  const autoSync = useCallback(async () => {
+    if (!prefs.syncDir) return
+    try {
+      await api.syncRun(prefs.syncDir)
+    } catch {
+      /* 见上 */
+    }
+  }, [prefs.syncDir])
+
+  useEffect(() => {
+    if (!prefs.syncDir) return
+    // 先同步再刷新：同步可能把别的设备读到的进度取回来，
+    // 书架上那些进度条得跟着变 —— 反过来的话，看的是同步前的旧数
+    void (async () => {
+      await autoSync()
+      await refresh().catch(() => {})
+    })()
+  }, [autoSync, refresh])
+
   const addDir = async () => {
     const picked = await open({ directory: true, multiple: false, title: '选择电子书文件夹' })
     if (typeof picked !== 'string') return
@@ -216,6 +245,9 @@ export default function App() {
             // 读的时候可能加了高亮 / 笔记，也可能攒了阅读时长 ——
             // 回来顺手把角标同步一下，免得刚写的笔记在侧栏上还看不见
             void refresh()
+            // 刚读完的这一本，进度与批注都该推给对方了。
+            // 放在 refresh 之后跑：同步会动进度，跑完还得再刷一次书架
+            void autoSync().then(() => refresh().catch(() => {}))
           }}
           onNotify={notify}
         />

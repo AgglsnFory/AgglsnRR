@@ -170,6 +170,98 @@ CREATE INDEX IF NOT EXISTS idx_annotations_book ON annotations(book_id, created_
 CREATE INDEX IF NOT EXISTS idx_annotations_time ON annotations(created_at DESC);
 "#;
 
+/// v4：多设备同步（见 `sync.rs`）。
+///
+/// 三处**只加不改**的改动，老数据一行不动：
+///
+/// ① `books.hash` —— **跨设备的书籍身份**。
+///    两台机器上同一本书的绝对路径必然不同（Windows 是 `D:\books\x.epub`，
+///    Mac 是 `/Users/x/books/x.epub`），路径当不了身份；书名加作者会撞；
+///    文件大小也会撞。**只有内容本身是稳定的**，所以身份取全文 SHA-256。
+///    `hash_size` / `hash_mtime` 记的是「算这枚指纹时文件长什么样」——
+///    源文件换过了（重新下载、换了个译本）就重算，不必另立状态表。
+///
+/// ② `bookmarks.uid` / `annotations.uid` —— 同步**条目**的身份。
+///    本地主键是 AUTOINCREMENT，两台机器上同一条笔记的 id 必然不同，
+///    拿 id 去对方库里找一定找错人。uid 由记录内容推出来（见 `sync::uid_of`），
+///    同一条记录在哪台机器上都算出同一个 uid。
+///
+/// ③ `sync_tombstones` —— **删除也要能同步**。
+///    只在本地删掉是不够的：对方那边它还活着，下一次同步又会被搬回来。
+///    所以删除得留一块「墓碑」，合并时墓碑和有内容的记录一样是**带时间的**事实。
+///    刻意另立一张表、而不是给 bookmarks/annotations 加 `deleted_at`：
+///    加软删列意味着现有每一条查询都要补 `WHERE deleted_at IS NULL`，
+///    漏掉一处就是「删掉的书签又冒出来了」—— 而同步是后加的功能，
+///    不该让书签/批注那几条已经在用的链路替它承担这个风险。
+const SCHEMA_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS sync_tombstones (
+  -- 'bookmark' | 'annotation' | 'booktag'
+  kind       TEXT NOT NULL,
+  -- 条目的同步身份（booktag 用「书哈希 + 标签名」推）
+  uid        TEXT NOT NULL,
+  -- 属于哪本书（内容指纹）。用来在提示里说清「删的是哪本书的东西」
+  book_hash  TEXT,
+  deleted_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_tombstones_time ON sync_tombstones(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_books_hash ON books(hash);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_uid ON bookmarks(uid);
+CREATE INDEX IF NOT EXISTS idx_annotations_uid ON annotations(uid);
+"#;
+
+/// 给表加一列，**已经有了就跳过**。
+///
+/// 为什么不直接 `ALTER TABLE ... ADD COLUMN`：那条语句**不幂等**，
+/// 重复执行报 `duplicate column name` —— 而整个库会因此打不开。
+/// 迁移本来靠 `user_version` 把关，但 v4 之前那两个版本全是
+/// `CREATE TABLE IF NOT EXISTS`（天然可重跑），从 v4 起第一次出现 ALTER。
+/// 万一迁到一半（进程被杀、磁盘满），版本号没来得及写，下次开库就会
+/// 把已经加过的列再加一遍 —— 那不是「重试一下」能过去的错，是整库报废。
+/// 所以这里自己查一遍 `table_info`，把幂等性做进每一次调用里。
+fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut has = false;
+    for row in stmt.query_map([], |r| r.get::<_, String>(1))? {
+        if row? == column {
+            has = true;
+            break;
+        }
+    }
+    drop(stmt);
+    if !has {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
+    }
+    Ok(())
+}
+
+/// 建一份和真机内存库同构的库（同一份 schema、同一组触发器）。**只给测试用**。
+///
+/// 放在模块级而不是各测试模块各抄一份：schema 抄两遍必然漂移，
+/// 而「测试用的库和真机的库不同构」等于测试白写 —— 真机能跑、测试里报
+/// `no such column`，那种测试只会教人把测试删掉。
+#[cfg(test)]
+pub fn test_db() -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    conn.execute_batch(SCHEMA_V1).unwrap();
+    conn.execute_batch(SCHEMA_V2).unwrap();
+    conn.execute_batch(SCHEMA_V3).unwrap();
+    add_column(&conn, "books", "hash", "TEXT").unwrap();
+    add_column(&conn, "books", "hash_size", "INTEGER").unwrap();
+    add_column(&conn, "books", "hash_mtime", "INTEGER").unwrap();
+    add_column(&conn, "bookmarks", "uid", "TEXT").unwrap();
+    add_column(&conn, "annotations", "uid", "TEXT").unwrap();
+    conn.execute_batch(SCHEMA_V4).unwrap();
+    conn.execute(
+        "INSERT INTO books (id, path, format, title, author, size, mtime, added_at) \
+         VALUES (1, 'a.epub', 'epub', '夜色', '某人', 0, 111, 0)",
+        [],
+    )
+    .unwrap();
+    conn
+}
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -188,6 +280,15 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if version < 3 {
         conn.execute_batch(SCHEMA_V3)?;
         conn.execute_batch("PRAGMA user_version = 3")?;
+    }
+    if version < 4 {
+        add_column(&conn, "books", "hash", "TEXT")?;
+        add_column(&conn, "books", "hash_size", "INTEGER")?;
+        add_column(&conn, "books", "hash_mtime", "INTEGER")?;
+        add_column(&conn, "bookmarks", "uid", "TEXT")?;
+        add_column(&conn, "annotations", "uid", "TEXT")?;
+        conn.execute_batch(SCHEMA_V4)?;
+        conn.execute_batch("PRAGMA user_version = 4")?;
     }
     Ok(conn)
 }
@@ -406,6 +507,28 @@ pub fn save_progress(
         "INSERT INTO progress (book_id, locator, percent, updated_at) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(book_id) DO UPDATE SET locator=?2, percent=?3, updated_at=?4",
         params![id, locator, percent, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// 同上，但**时间戳由调用方给** —— 同步取回别人的进度时用。
+///
+/// 这一条不是可有可无的重载。若拿 `now_ms()` 当时间戳，同步会把
+/// 「A 取回 B 那条 100 毫秒前的事实」记成「A 刚刚发生的事实」：
+/// B 再取回去又变成更新的，两边每次同步都在给同一个值刷新时间戳 ——
+/// 状态文件每次都在变（网盘白传），界面上还会永远显示「同步了 1 条改动」。
+/// 事实发生的时间必须原样跟着事实走。
+pub fn save_progress_at(
+    conn: &Connection,
+    id: i64,
+    locator: Option<&str>,
+    percent: f64,
+    at: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO progress (book_id, locator, percent, updated_at) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(book_id) DO UPDATE SET locator=?2, percent=?3, updated_at=?4",
+        params![id, locator, percent, at],
     )?;
     Ok(())
 }
@@ -1127,18 +1250,7 @@ mod tests {
     /// 建一份和真机同构的内存库（同一份 schema、同一组触发器）。
     /// **不碰**用户的 bookshelf.db —— 这是刻意的：验证机制不该有副作用。
     fn scratch() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        conn.execute_batch(SCHEMA_V1).unwrap();
-        conn.execute_batch(SCHEMA_V2).unwrap();
-        conn.execute_batch(SCHEMA_V3).unwrap();
-        conn.execute(
-            "INSERT INTO books (id, path, format, title, author, size, mtime, added_at) \
-             VALUES (1, 'a.epub', 'epub', '夜色', '某人', 0, 111, 0)",
-            [],
-        )
-        .unwrap();
-        conn
+        test_db()
     }
 
     fn index(conn: &Connection, text: &str) {

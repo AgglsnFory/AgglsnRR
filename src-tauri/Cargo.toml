@@ -23,6 +23,12 @@ chardetng = "0.1"
 encoding_rs = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+# 多设备同步要算书籍的内容指纹（见 `src/sync.rs`）。
+# 版本对齐 Cargo.lock 里已经有的那份 —— 它是被别的依赖拉进来的，
+# 所以这里加一条直接依赖**不会多下载一个包**，只是把它从「别人的依赖」
+# 变成「我们也能用」。
+sha2 = "0.10"
+
 # 漫画（CBR）要解 RAR。RAR 是专有格式，**没有任何纯 Rust 实现** ——
 # 只能把 unrar 自己的解码器源码编进来。这个 crate 用 cc 去编内嵌的 C++
 # 源码，不需要另装任何库或 dll。

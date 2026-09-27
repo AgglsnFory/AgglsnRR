@@ -409,6 +409,20 @@ export const api = {
   /** 关书时清掉这本书的解压缓存。删的只是产物，下次打开多等几秒就是了 */
   comicClose: (dir: string) => invoke<void>('comic_close', { dir }),
 
+  // ---- 多设备同步 ----
+  /**
+   * 给还没算指纹的书算内容指纹。
+   *
+   * 单独一步、而且可能要跑一阵：它要**读全文**（跨设备认书只能靠内容，
+   * 路径和大小都靠不住）。按几百本算就是几十秒到几分钟，所以
+   * 调用方必须给出「正在算」的提示，不能看着像卡死。
+   */
+  syncFingerprint: () => invoke<FingerprintReport>('sync_fingerprint'),
+  /** 只看不写地读一遍同步目录。设置页打开时调它 */
+  syncStatus: (dir: string) => invoke<SyncReport>('sync_status', { dir }),
+  /** 走一遍同步（读所有设备 → 合并 → 回写本机 → 写回自己那份） */
+  syncRun: (dir: string) => invoke<SyncReport>('sync_run', { dir }),
+
   // ---- 划词问 AI ----
   /**
    * 问一句。地址 / Key / 模型由调用方从设置里读出来传进来 —— 后端不存任何凭据，
@@ -448,6 +462,66 @@ export interface ComicInfo {
   dir: string
   /** **已经排好序**的页。排序在后端做（自然序：`10` 排在 `9` 后面） */
   pages: ComicPage[]
+}
+
+/**
+ * 参与同步的一台设备。
+ *
+ * 每台设备在同步目录里占一个 `device-*.json`，各写各的、互不覆盖 ——
+ * 所以「有几台设备」是打开目录数文件得出的，不需要任何账号或注册。
+ */
+export interface SyncDevice {
+  id: string
+  /** 机器名，给人看的 */
+  name: string
+  /** 这台设备最后一次写自己那份文件的时间 */
+  updatedAt: number
+  /** 这台设备上有多少本书参与同步 */
+  books: number
+  isSelf: boolean
+}
+
+/**
+ * 「别人有、你这里没有」的一本书。
+ *
+ * 列出来是为了能照着去把文件拷过来。刻意**不**替用户建一条空记录 ——
+ * 书架上多出一本点开就报错的书，比「这本暂时没同步上」难受得多。
+ */
+export interface SyncMissingBook {
+  hash: string
+  title: string
+  author: string | null
+  format: string
+  size: number
+  /** 哪几台设备上有它 */
+  devices: string[]
+}
+
+export interface SyncReport {
+  /** 本机参与同步的书 */
+  books: number
+  /** 还没算指纹、这次被跳过的书 */
+  pending: number
+  /** 这次真正从别人那里取回来的改动条数 */
+  pulled: number
+  /** 本机记着的记录总数（进度之外的条数，用来看规模） */
+  pushed: number
+  devices: SyncDevice[]
+  missing: SyncMissingBook[]
+  /** 同步目录里认不出来的文件。**不是静默跳过**：一个读不进来的文件
+   *  会让人以为「都同步好了」，其实那边的东西一件都没过来 */
+  problems: string[]
+  at: number
+}
+
+/** `sync_fingerprint` 的结果 */
+export interface FingerprintReport {
+  /** 这一趟算好了几本 */
+  done: number
+  /** 还剩几本没指纹 */
+  left: number
+  /** 没能算的书与原因（文件没了、读不动…） */
+  problems: { title: string; reason: string }[]
 }
 
 /**

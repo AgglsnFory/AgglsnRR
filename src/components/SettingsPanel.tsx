@@ -8,6 +8,7 @@ import type {
   IndexReport,
   IndexStatus,
   MissingBook,
+  SyncReport,
   Tag,
 } from '../api'
 import { api, humanSize } from '../api'
@@ -269,6 +270,113 @@ export default function SettingsPanel({
       .then(setTags)
       .catch(() => {})
   }, [])
+
+  // ---- 多设备同步 ----
+
+  /**
+   * 上一次「看」的结果。用 `syncStatus` 取（**只读**）——
+   * 打开设置页不该往用户的网盘里写东西。
+   */
+  const [sync, setSync] = useState<SyncReport | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [printing, setPrinting] = useState(false)
+  /**
+   * 同步失败的原话，就地显示。
+   *
+   * 这里最容易撞上的错都是**环境问题**：目录不存在、网盘客户端还没建好那个文件夹、
+   * 目录只读。原文（含具体路径）是唯一能让人自己修好的线索，
+   * 塞进右上角一条小提示会被截掉。和「测试连接」同一个道理。
+   */
+  const [syncErr, setSyncErr] = useState<string | null>(null)
+
+  const syncDir = prefs.syncDir
+
+  /**
+   * 目录**从参数进来**，不读外面的 `syncDir`。
+   *
+   * 不是洁癖：`pickSyncDir` 里刚 `update({ syncDir })` 完就调它，
+   * 那一刻闭包里的 `syncDir` 还是旧值（空的），读它等于白跑一趟 ——
+   * 「选完目录却什么都没显示」就是这么来的。
+   */
+  const refreshSync = useCallback((dir: string) => {
+    if (!dir) {
+      setSync(null)
+      return
+    }
+    api
+      .syncStatus(dir)
+      // 看不了就静静地把状态清掉 —— 打开设置页时弹一条错误太吵，
+      // 用户真要点「立即同步」时，错误会在那儿等着他
+      .then(setSync)
+      .catch(() => setSync(null))
+  }, [])
+
+  useEffect(() => {
+    refreshSync(syncDir)
+  }, [refreshSync, syncDir])
+
+  const pickSyncDir = async () => {
+    const picked = await open({ directory: true, title: '选择同步目录（网盘里那个文件夹）' })
+    if (typeof picked !== 'string') return
+    update({ syncDir: picked })
+    setSyncErr(null)
+    // 选完目录就顺手把指纹算了。
+    //
+    // 不留给用户「记得回来点一下」是因为：跨设备认书**全靠内容指纹**
+    // （路径和大小都靠不住），没指纹的书一本都传不过去，而那种失败是
+    // **静默**的 —— 同步报告一切正常，就是什么都没同步。把这道一次性成本
+    // 放在「刚选完目录」这一下，正是用户愿意等的时候。
+    // （第一遍同步不用在这儿发起：App 那边盯着 `syncDir`，改了就会自己跑。）
+    await fingerprintBooks(picked)
+  }
+
+  /** 算书籍指纹。慢的那一步，单独一个动作 —— 混进「同步」会让同步看起来卡死 */
+  const fingerprintBooks = async (dir: string) => {
+    setPrinting(true)
+    setSyncErr(null)
+    try {
+      const report = await api.syncFingerprint()
+      // 说清「还剩几本」而不是「算好了几本」：还剩着就意味着这次同步
+      // 会漏掉那些书，而用户看着「完成」是不会去查的
+      onNotify(
+        report.left > 0
+          ? `已算好 ${report.done} 本，还有 ${report.left} 本没算（点『立即同步』时会再试）`
+          : `全部 ${report.done} 本的指纹都算好了`,
+      )
+      if (report.problems.length > 0) {
+        setSyncErr(
+          `有 ${report.problems.length} 本没能算指纹：\n` +
+            report.problems
+              .slice(0, 5)
+              .map((p) => `· ${p.title}：${p.reason}`)
+              .join('\n'),
+        )
+      }
+      refreshSync(dir)
+    } catch (e) {
+      setSyncErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPrinting(false)
+    }
+  }
+
+  const runSync = async (dir: string) => {
+    setSyncing(true)
+    setSyncErr(null)
+    try {
+      const report = await api.syncRun(dir)
+      setSync(report)
+      onNotify(
+        report.pulled > 0
+          ? `同步完成：取回 ${report.pulled} 条改动`
+          : '同步完成：这边已经是最新的',
+      )
+    } catch (e) {
+      setSyncErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   const commitRename = async () => {
     if (!renaming) return
@@ -621,6 +729,114 @@ export default function SettingsPanel({
             {clearing ? '清理中…' : '清除转换缓存'}
           </button>
         </div>
+      </div>
+
+      {/* 同步放在 AI 前面：AI 得先去服务商那边领 Key 才能用，
+          而同步只要有个网盘文件夹就能开，门槛低得多 */}
+      <div className="group">
+        <div className="group-head">多设备同步</div>
+        <p className="group-desc">
+          让<b>阅读进度、书签、批注、标签</b>跟着你走。做法是
+          <b>一台设备一个文件</b>：选一个网盘客户端正在同步的文件夹
+          （坚果云 / OneDrive / iCloud Drive 都行），每台设备只往里写自己那一个
+          <code>device-*.json</code>，别人的文件只读不改 —— 所以不会出现两边互相覆盖。
+          <b>书的原文件不在同步范围内</b>，那个你自己拷。
+        </p>
+        <div className="dir-row">
+          <span className="dir-path" title={syncDir}>
+            {syncDir || '还没选同步目录'}
+          </span>
+          <button className="btn" onClick={() => void pickSyncDir()}>
+            {syncDir ? '换一个' : '选择…'}
+          </button>
+          {syncDir && (
+            <button className="btn" onClick={() => update({ syncDir: '' })}>
+              关掉同步
+            </button>
+          )}
+        </div>
+
+        {syncDir && (
+          <>
+            {sync && sync.pending > 0 && (
+              <p className="group-desc">
+                还有 <b>{sync.pending}</b> 本没算指纹，这几本暂时同步不了
+                （跨设备认书只能靠文件内容，算一次就存下来）。点下面的「算指纹」补上。
+              </p>
+            )}
+            {sync && sync.devices.length > 0 && (
+              <>
+                <div className="group-desc">参与同步的设备：</div>
+                {sync.devices.map((d) => (
+                  <div className="dir-row" key={d.id}>
+                    <span className="dir-path">
+                      <b>{d.name || d.id.slice(0, 8)}</b>
+                      {d.isSelf ? '（这台）' : ''} · {d.books} 本 ·{' '}
+                      {new Date(d.updatedAt).toLocaleString('zh-CN')}
+                    </span>
+                  </div>
+                ))}
+              </>
+            )}
+            {sync && sync.missing.length > 0 && (
+              <>
+                <div className="group-desc">
+                  别人有、你这里没有的 <b>{sync.missing.length}</b> 本
+                  —— 把文件也拷过来，它们的进度和批注就会自动接上：
+                </div>
+                <div className="missing-list">
+                  {sync.missing.slice(0, 50).map((m) => (
+                    <div className="missing-row" key={m.hash}>
+                      <span className="missing-title" title={m.title}>
+                        {m.title}
+                      </span>
+                      <span className="missing-path">
+                        {m.format.toUpperCase()} · {humanSize(m.size)} · 在{' '}
+                        {m.devices.join('、')}
+                      </span>
+                    </div>
+                  ))}
+                  {sync.missing.length > 50 && (
+                    <div className="missing-row">
+                      <span className="missing-path">…还有 {sync.missing.length - 50} 本</span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            {sync && sync.problems.length > 0 && (
+              <p className="ai-result" data-ok="false">
+                {sync.problems.join('\n')}
+              </p>
+            )}
+
+            <div className="group-foot">
+              <button
+                className="btn btn-primary"
+                onClick={() => void runSync(syncDir)}
+                disabled={syncing || printing}
+              >
+                {syncing ? '同步中…' : '立即同步'}
+              </button>
+              <button
+                className="btn"
+                onClick={() => void fingerprintBooks(syncDir)}
+                disabled={printing}
+              >
+                {printing ? '正在算…' : '算指纹'}
+              </button>
+            </div>
+            <p className="ai-hint">
+              <b>每次开应用、以及读完一本书关掉阅读器时都会自动同步一次</b>
+              —— 这里这个按钮是给「想马上拉一下」用的。
+            </p>
+          </>
+        )}
+        {syncErr && (
+          <p className="ai-result" data-ok="false">
+            {syncErr}
+          </p>
+        )}
       </div>
 
       {/* AI 放到最后：它得先去服务商那边领一个 Key 才能用，
