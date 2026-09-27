@@ -525,9 +525,13 @@ export interface FingerprintReport {
 }
 
 /**
- * 系统语音库里的一条声音（朗读用）。
+ * 朗读用的一条声音。
  *
- * 这不是 Web Speech 的 `SpeechSynthesisVoice` —— 字段对不上，也没有 `voiceURI`。
+ * **两条通道都产出这个结构**：Windows 那条来自 Rust 那边的系统语音库
+ * （`Windows.Media.SpeechSynthesis`），macOS / Linux 那条来自浏览器的
+ * `SpeechSynthesisVoice`（字段对不上，在 `speech.ts` 里转一次）。
+ * 界面因此不必知道声音是从哪来的。
+ *
  * 存进偏好设置的是 `id`；换台机器找不到那一条就退回「自动挑」。
  */
 export interface SystemVoice {

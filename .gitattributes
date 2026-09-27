@@ -1,0 +1,4 @@
+# 在 Windows 上写的 shell 脚本，是要拿到 macOS / Linux 上去跑的。
+# 一旦被 git 转成 CRLF，`#!/usr/bin/env bash` 这一行会带上一个看不见的 \r，
+# 那边报的是「bad interpreter: /usr/bin/env bash^M」—— 极难往换行符上想。
+*.sh text eol=lf

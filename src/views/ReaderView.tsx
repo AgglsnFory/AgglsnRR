@@ -22,7 +22,7 @@ import type {
   TocItem,
 } from '../readers/types'
 import type { SpeechState } from '../readers/speech'
-import { Speech, blocksOf, chunkIndexAt, pickVoice } from '../readers/speech'
+import { Speech, blocksOf, chunkIndexAt, listVoices, pickVoice } from '../readers/speech'
 import TypeControls from '../components/TypeControls'
 import TitleBar from '../components/TitleBar'
 
@@ -844,18 +844,21 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   )
 
   /**
-   * 问一次系统语音库，记下来，并把"问到了什么"原样交给调用方。
+   * 问一次本机的语音库，记下来，并把"问到了什么"原样交给调用方。
    *
    * 为什么要把错误一起交出去，而不是只返回清单：**「一条语音都没有」和
    * 「根本问不到」是两件完全不同的事**。前者让用户去装语音包是对的，
    * 后者让他去装语音包就是白折腾 —— 界面必须答对方向。
+   *
+   * 具体问谁由 `speech.ts` 按平台定：Windows 问 Rust（WebView2 没有语音服务），
+   * macOS / Linux 问浏览器自己。这里不关心。
    *
    * 只问一次：系统语音库不会自己变，每开一次面板都问一遍只是白等。
    */
   const loadVoices = useCallback(async (): Promise<{ list: SystemVoice[]; err: string | null }> => {
     if (voiceList) return { list: voiceList, err: null }
     try {
-      const list = await api.ttsVoices()
+      const list = await listVoices()
       setVoiceList(list)
       setVoiceErr(null)
       return { list, err: null }
@@ -900,8 +903,9 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
   /*
    * 打开朗读面板时才去问语音库 —— 不问就不付这个开销。
-   * （这里问的是 Rust 那边的**系统**语音库，不是浏览器那个 `getVoices()`；
-   * 后者在 WebView2 里恒为空，见 BUG_LIST 的 BUG-4。）
+   * 问哪一边由平台定（见 `speech.ts` 的 speechChannel）：Windows 问 Rust 那边的
+   * **系统**语音库（WebView2 自己的 `getVoices()` 恒为空，见 BUG-4），
+   * macOS / Linux 问浏览器自己。
    */
   useEffect(() => {
     if (drawer !== 'speak' || voiceList !== null) return

@@ -2,7 +2,17 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import { PrefsProvider } from './prefs'
+import { OS } from './platform'
 import './styles.css'
+
+/**
+ * 把平台写到 `<html data-os>` 上，让 CSS 也能按平台分样式。
+ *
+ * 目前只有一处需要它：macOS 用 `titleBarStyle: Overlay`，系统把红绿灯浮在内容之上，
+ * 标题栏得让出那段宽度（见 styles.css 里 `[data-os='mac']` 那两条）。
+ * 这件事纯 CSS 判断不了平台，所以在渲染之前先标上去。
+ */
+document.documentElement.dataset.os = OS
 
 const host = document.getElementById('root')
 if (host) {

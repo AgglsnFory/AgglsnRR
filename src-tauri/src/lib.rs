@@ -1042,7 +1042,28 @@ fn sync_run(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
     sync::run(&conn, Path::new(&dir))
 }
 
-/// 数据目录跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
+/// 数据目录。**两个平台两套规矩**，这里不能只写一套。
+///
+/// Windows / Linux：跟着 exe 走 —— 便携版把文件夹拷到哪，书架和进度就跟到哪。
+/// 绿色版就是靠这条成立的，不能动。
+///
+/// macOS：**不能**用 exe 同级。`.app` 是个包，可执行文件在
+/// `Bookshelf.app/Contents/MacOS/` 里面，往那儿写数据有三个问题：
+/// ① 包内目录对普通用户只读，应用一旦签名更是必然失败；
+/// ② 应用一更新，整个 `.app` 被替换掉，数据跟着一起没 —— 且用户不会想到要备份包内部；
+/// ③ 迁移助理 / Time Machine 只认 Application Support，包内的东西不会被带走。
+/// 所以 macOS 走系统指定的位置：`~/Library/Application Support/com.agglsn.bookshelf`。
+/// 代价是失去便携性 —— 但 macOS 上本来就没有「绿色版」这个用法，不亏。
+#[cfg(target_os = "macos")]
+fn data_dir(app: &tauri::AppHandle) -> PathBuf {
+    // 系统自己给的目录已经是「本应用专属」，不必再套一层 `data`
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// 见上面那段说明：Windows / Linux 保持便携。
+#[cfg(not(target_os = "macos"))]
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     std::env::current_exe()
         .ok()

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { nativeWindowControls } from '../platform'
 
 type Win = ReturnType<typeof getCurrentWindow>
 
@@ -101,47 +102,62 @@ export default function TitleBar({
       <div className="titlebar-right">
         <div className="titlebar-actions">{right}</div>
 
-        <div className="win-controls">
-          <button
-            className="win-btn"
-            aria-label="最小化"
-            title="最小化"
-            onClick={() => withWin((w) => w.minimize())}
-          >
-            <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
-              <path d="M1.5 6h9" stroke="currentColor" strokeWidth="1.1" />
-            </svg>
-          </button>
-          <button
-            className="win-btn"
-            aria-label={maximized ? '还原' : '最大化'}
-            title={maximized ? '还原' : '最大化'}
-            onClick={() => withWin((w) => w.toggleMaximize())}
-          >
-            {maximized ? (
-              <svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden>
-                <rect x="1.2" y="3.2" width="7.2" height="7.2" rx="1.4" stroke="currentColor" strokeWidth="1.1" />
-                <path d="M4 3.2V2.4A1.2 1.2 0 0 1 5.2 1.2h4.4a1.2 1.2 0 0 1 1.2 1.2v4.4A1.2 1.2 0 0 1 9.6 8h-.8" stroke="currentColor" strokeWidth="1.1" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden>
-                <rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6" stroke="currentColor" strokeWidth="1.1" />
-              </svg>
-            )}
-          </button>
-          <button
-            className="win-btn"
-            data-role="close"
-            aria-label="关闭"
-            title="关闭"
-            onClick={() => withWin((w) => w.close())}
-          >
-            <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
-              <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        {/* macOS 这边整块不渲染：它用 `titleBarStyle: Overlay`，系统自带红绿灯，
+            再画一套就成了**两套关闭按钮**。见 `platform.ts` 的 nativeWindowControls */}
+        {!nativeWindowControls && <WinControls maximized={maximized} />}
       </div>
     </header>
+  )
+}
+
+/**
+ * 最小化 / 最大化 / 关闭。
+ *
+ * Windows / Linux 的窗口是 `decorations: false` 的无边框窗，没有这三个键就**关不掉**。
+ * 抽成组件只为一件事：让上面那处「macOS 不渲染」是一个干净的开关，
+ * 而不是一个裹着三大块 SVG 的条件表达式。
+ */
+function WinControls({ maximized }: { maximized: boolean }) {
+  return (
+    <div className="win-controls">
+      <button
+        className="win-btn"
+        aria-label="最小化"
+        title="最小化"
+        onClick={() => withWin((w) => w.minimize())}
+      >
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+          <path d="M1.5 6h9" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      </button>
+      <button
+        className="win-btn"
+        aria-label={maximized ? '还原' : '最大化'}
+        title={maximized ? '还原' : '最大化'}
+        onClick={() => withWin((w) => w.toggleMaximize())}
+      >
+        {maximized ? (
+          <svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden>
+            <rect x="1.2" y="3.2" width="7.2" height="7.2" rx="1.4" stroke="currentColor" strokeWidth="1.1" />
+            <path d="M4 3.2V2.4A1.2 1.2 0 0 1 5.2 1.2h4.4a1.2 1.2 0 0 1 1.2 1.2v4.4A1.2 1.2 0 0 1 9.6 8h-.8" stroke="currentColor" strokeWidth="1.1" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden>
+            <rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6" stroke="currentColor" strokeWidth="1.1" />
+          </svg>
+        )}
+      </button>
+      <button
+        className="win-btn"
+        data-role="close"
+        aria-label="关闭"
+        title="关闭"
+        onClick={() => withWin((w) => w.close())}
+      >
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+          <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+        </svg>
+      </button>
+    </div>
   )
 }

@@ -394,6 +394,18 @@ select {
   transition: transform 0.26s ease, opacity 0.26s ease;
 }
 
+/* macOS 走 `titleBarStyle: Overlay`（见 src-tauri/tauri.macos.conf.json）：
+   系统把红绿灯**浮在内容之上**，位置由 `trafficLightPosition` 定（x:16, y:14）。
+   标题栏得把那段宽度让出来，否则左侧第一个按钮会压在关闭键底下。
+   86px = 红绿灯自己占的宽（16 + 12×3 + 8×2 = 68）再加 18px 间隙。
+   右边补一点内边距 —— Windows/Linux 靠自绘窗口按钮的 `margin-left` 撑开，
+   macOS 上没有那块，不补就会贴到窗口边缘。
+   用 `data-os` 而不是别的选择器：平台只能由 JS 判断，由 main.tsx 写在 `<html>` 上。 */
+html[data-os='mac'] .titlebar {
+  padding-left: 86px;
+  padding-right: 14px;
+}
+
 /* 阅读态：标题栏**浮在**阅读面之上，不占布局 ——
    所以收起时不留缝，整扇窗就是一张干净的纸。磨砂是为了滑出滑入不突兀。
    底色取纸色而不是桌面色：全屏阅读下已经没有书桌了。 */

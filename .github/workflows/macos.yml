@@ -1,0 +1,52 @@
+# 在 GitHub 的 macOS 机器上出包。
+#
+# 这样就不必为了打一个 Mac 版，在自己机器上装 Xcode 全套 —— 也不占自己那台
+# 机器的 CPU 编十几分钟。
+#
+# 怎么用：
+#   · 手动：仓库页面 → Actions → 左边选「macOS 打包」→ Run workflow
+#   · 自动：打一个 v 开头的 tag（git tag v0.1.0 && git push --tags）
+# 跑完在那一页的 Artifacts 里下载（.dmg 可以直接下，.app 目录会被打成 zip）。
+name: macOS 打包
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  bundle:
+    # macOS 14 的 runner 是 Apple Silicon。要 Intel 版就把这行换成 macos-13
+    # （或者两个都留、在产物名里区分开 —— 别忘了 .app 是分架构的，不能混用）
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # 缓存编译产物。首次仍然要十几分钟，之后快很多 ——
+      # 不加这个，每次都要把 Tauri 那一大堆依赖从头编一遍
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 装前端依赖
+        run: npm ci
+
+      - name: 打包
+        run: npm run tauri build
+
+      - name: 收产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bookshelf-macOS
+          # 没找到就整步失败 —— 不要出现「成功地上传了 0 个文件」这种假绿
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/macos/Bookshelf.app
+            src-tauri/target/release/bundle/dmg/*.dmg

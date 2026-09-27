@@ -1,16 +1,18 @@
 /**
  * 朗读引擎 —— 把一页正文切成「能念的段」，交给**系统语音**念，并管住播放状态。
  *
- * ## 声音不是浏览器给的，是 Windows 给的
+ * ## 两条通道：Windows 问系统，别的平台问浏览器
  *
- * 原本用的是 `window.speechSynthesis`（Web Speech API）。它在这个应用里一条语音都
- * 拿不到 —— `getVoices()` 恒返回空数组。根因在 WebView2：微软明确把语音服务裁掉了
+ * **Windows**：`window.speechSynthesis` 在这个应用里一条语音都拿不到 ——
+ * `getVoices()` 恒返回空数组。根因在 WebView2：微软明确把语音服务裁掉了
  * （WebView2Feedback#2660，By Design，无恢复计划）。所以声音改从 Rust 侧要，
  * 走 `Windows.Media.SpeechSynthesis`，详见 `src-tauri/src/tts.rs` 与 BUG_LIST 的 BUG-4。
  *
- * 对我们这一层来说，唯一的变化是**末端那一下**：
- * 以前是 `speechSynthesis.speak(utterance)`，现在是
- * 「要一段 WAV 字节 → 丢给 `<audio>` 播」。切段、进度、跳段、跟读高亮全都不动。
+ * **macOS / Linux**：WKWebView 和 WebKitGTK 把 Web Speech **留着**（跟 WebView2
+ * 正好相反），那就直接用，不必绕一圈 Rust。
+ *
+ * 两条通道对上层是同一件事：「把这一段念出来，念完叫我」。上层只有
+ * start / pause / resume / seek / skip 这几个动作，不关心声音从哪来。
  *
  * ## 为什么不用 foliate 自带的 tts.js
  *
@@ -25,17 +27,21 @@
  *
  * 塞成一整条听着更连贯，但会同时丢掉三样东西：进度、暂停、跳段。
  *
- * ## 暂停是真的暂停
+ * ## 暂停：WAV 那条路是真暂停，Web Speech 那条不是
  *
- * 换成 `<audio>` 之后，暂停就是 `pause()` —— 接着放不会重念半句。
- * （以前用 Web Speech 时不行：它的 `pause()` 在长句上会静默失败，
- * 所以只能「取消掉、记住第几段、继续时从头重念」—— 那段历史现在没必要了。）
+ * 走 `<audio>` 时，暂停就是 `pause()` —— 接着放不会重念半句。
  * 唯一的例外是**还没合成完就按了暂停**：那时候压根没有声音可停，
  * 只能把在途的合成作废，等继续时重新合成这一段。
+ *
+ * 走 Web Speech 时没得选：它的 `pause()` 在长句上会静默失败
+ * （一句话说到一半按暂停，它照念不误），所以只能「取消掉、记住第几段、
+ * 继续时从这一段的开头重念」—— 半句话会被念两遍，但比「按了没反应」强。
+ * 细节见 `speakViaBrowser`。
  */
 
 import { api } from '../api'
 import type { SystemVoice } from '../api'
+import { OS } from '../platform'
 
 /**
  * 当成「一段」的标签。抄自 foliate tts.js 的 blockTags ——
@@ -151,6 +157,76 @@ export function pickVoice(list: SystemVoice[], lang: string | null): SystemVoice
   return list.find((v) => v.default) ?? list[0]
 }
 
+/**
+ * 这台机器上的朗读走哪条通道。
+ *
+ * 判断放在模块求值期 —— 它只取决于平台，运行期间不会变。
+ *
+ * Windows 一律走 `system`：那条路是 BUG-4 好不容易走通的，**不能因为 WebView2 里
+ * 碰巧有个 `speechSynthesis` 对象就改走它**（对象在、语音库是空的，结果就是
+ * 「能点但不出声」）。其他平台反过来：浏览器有语音就用浏览器的，没有
+ * （某些精简的 Linux 发行版会连 speech-dispatcher 一起省掉）再退回 Rust，
+ * 让那边明说「这个平台还没接」。
+ */
+const webSpeech: SpeechSynthesis | null =
+  typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null
+
+export const speechChannel: 'system' | 'web' = OS === 'windows' || !webSpeech ? 'system' : 'web'
+
+/** 浏览器那份清单，转成和 Rust 那边**同一种结构** —— 界面不必知道区别 */
+function webVoiceList(): SystemVoice[] {
+  if (!webSpeech) return []
+  return webSpeech.getVoices().map((v) => ({
+    id: v.voiceURI,
+    name: v.name,
+    lang: v.lang,
+    // Web Speech 不提供性别，只能留空 —— 界面那一列会什么都不显示。
+    // 比按名字猜一个（"Ting-Ting 听着像女声"）强，猜错了没法纠正
+    gender: '',
+    default: v.default,
+  }))
+}
+
+/**
+ * 问一遍这台机器上有哪些语音。
+ *
+ * **抛错**表示根本问不到，**空数组**表示问到了但一条都没有 —— 这两件事对用户的
+ * 行为指引完全相反（去修环境 vs 去装语音包），所以这里不吞错，
+ * 让调用方（ReaderView 的 loadVoices）拿得到区别。
+ */
+export async function listVoices(): Promise<SystemVoice[]> {
+  if (speechChannel === 'system') return api.ttsVoices()
+  return webVoicesWhenReady()
+}
+
+/**
+ * 浏览器那份语音清单有个出名的坑：**首次 `getVoices()` 往往是空数组**。
+ * 清单是异步填进来的，填好之后才派发 `voiceschanged`。
+ * 直接拿返回值，就会把「还在加载」当成「没有语音」—— 用户看到的是
+ * 「这台机器上没有可用的语音」，而他明明装了。
+ *
+ * 所以空的时候等一次事件；等不到就 3 秒兜底。宁可让用户多等 3 秒拿到正确的清单，
+ * 也不要当场给他一个错的结论。
+ */
+function webVoicesWhenReady(timeoutMs = 3000): Promise<SystemVoice[]> {
+  const synth = webSpeech
+  if (!synth) return Promise.resolve([])
+  if (synth.getVoices().length) return Promise.resolve(webVoiceList())
+
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      synth.removeEventListener('voiceschanged', finish)
+      resolve(webVoiceList())
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    synth.addEventListener('voiceschanged', finish)
+  })
+}
+
 /** 把各种抛出来的东西捏成一句人话（Tauri 拒绝时给的是字符串，不是 Error） */
 function messageOf(e: unknown): string {
   if (typeof e === 'string') return e
@@ -226,8 +302,12 @@ export class Speech {
 
   pause() {
     if (this.state !== 'speaking') return
-    // 已经出声了：停在那儿。`<audio>` 的暂停是干净的，继续时不会重念半句
-    if (this.audio && !this.audio.paused && this.audio.currentTime > 0) {
+    if (speechChannel === 'web') {
+      // Web Speech 停不住当前这句（`pause()` 在长句上静默失败），只能整条取消、
+      // 记住段号，继续时从这一段开头重念。详见文件头那段说明
+      this.cancel()
+    } else if (this.audio && !this.audio.paused && this.audio.currentTime > 0) {
+      // 已经出声了：停在那儿。`<audio>` 的暂停是干净的，继续时不会重念半句
       this.resumable = true
       this.audio.pause()
     } else {
@@ -281,6 +361,9 @@ export class Speech {
     this.gen++
     this.resumable = false
     this.stopAudio()
+    // 浏览器语音是另一套独立的东西，得单独停 —— 只停 `<audio>` 的话，
+    // 换段时上一段的声音会和新的叠在一起念
+    webSpeech?.cancel()
   }
 
   /** 参数（语速、音色）变了 —— 正在念就用新参数把当前这一段重合成一遍 */
@@ -316,7 +399,9 @@ export class Speech {
     this.resumable = false
     this.stopAudio()
     this.handlers.onChunk?.(this.index, chunk)
-    void this.playChunk(chunk, gen)
+    // 平台决定声音从哪来。上面这些（换段、代际计数、通知界面）两条路完全一样
+    if (speechChannel === 'web') this.speakViaBrowser(chunk, gen)
+    else void this.playChunk(chunk, gen)
   }
 
   private async playChunk(chunk: SpeechChunk, gen: number) {
@@ -352,6 +437,50 @@ export class Speech {
       if (gen !== this.gen) return
       this.fail(messageOf(e))
     }
+  }
+
+  /**
+   * 让浏览器自己把这一段念出来（macOS / Linux 走这条）。
+   *
+   * 与 WAV 那条路的区别：这里没有「先合成、再播」的两段式 —— `speak()` 一调就出声，
+   * 所以不存在「等合成的时候用户已经换了段」那个竞态窗口。但代际计数仍然要带：
+   * `onend` 是异步回来的，回来时用户可能早就跳到别处了。
+   */
+  private speakViaBrowser(chunk: SpeechChunk, gen: number) {
+    const synth = webSpeech
+    if (!synth) {
+      this.fail('这台机器上没有可用的语音引擎')
+      return
+    }
+
+    // 上一条要是还在念，先摁掉 —— 否则新的一段会和它叠着念出来
+    synth.cancel()
+
+    const u = new SpeechSynthesisUtterance(chunk.text)
+    // 音色由调用方定（ReaderView 已经按书的语言挑过了）。指定的那条在本机找不到
+    // 就交给系统默认 —— 挑音色的规则只该有一处，不在这里再挑一次
+    const voice = this.voiceId
+      ? synth.getVoices().find((v) => v.voiceURI === this.voiceId)
+      : undefined
+    if (voice) u.voice = voice
+    // 语速这里**必须**自己设：WAV 那条路是把语速揉进音频里合成好的，这里没那一步
+    u.rate = this.rate
+
+    u.onend = () => {
+      if (gen !== this.gen) return
+      this.index++
+      if (this.index >= this.chunks.length) this.finish()
+      else this.speakCurrent()
+    }
+    u.onerror = (ev) => {
+      if (gen !== this.gen) return
+      // `cancel()` 引起的回调会带这两个标记，那不是故障 ——
+      // 当成错误报出去的话，用户每按一次暂停都会看到一条红字
+      if (ev.error === 'interrupted' || ev.error === 'canceled') return
+      this.fail(`系统语音报错了：${ev.error || '原因不明'}`)
+    }
+
+    synth.speak(u)
   }
 
   /** 出错就停下并报出去 —— 停在「正在念第 N 段」却永远没声音是最糟的表现 */
