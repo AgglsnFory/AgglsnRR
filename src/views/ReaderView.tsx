@@ -1514,6 +1514,18 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 整个顶栏的右半边从「改变这本书本身」→「打开某个面板」
                 →「怎么看这一页」排下来，越靠右越是**当下这一屏**的事。 */}
             <span className="tb-sep" aria-hidden />
+            {/* 页脚那行字（页码 / 百分比）的开关。跟「双页」同组 ——
+                这一组全是「当下这一屏怎么看」，不改变书本身的任何东西。
+                关掉时**整行一起收**：页码与百分比是同一块地方的两个分支，
+                只关一个等于关不掉（数字没了、位置还在）。 */}
+            <button
+              className="tb-btn"
+              data-on={prefs.pageNum}
+              title={prefs.pageNum ? '隐藏页码' : '显示页码'}
+              onClick={() => update({ pageNum: !prefs.pageNum })}
+            >
+              页码
+            </button>
             <button
               className="tb-btn"
               data-on={prefs.readerMode === 'paginated' && prefs.spread}
@@ -1616,8 +1628,10 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 距离（bookFrame.outerPad），单页时左右对称、数字落回纸张正中，
                 对开时左右两格各自居中。用网格而不是百分比：中缝宽度是几何算出来的，
                 写死一个 25% 迟早跟中缝对不上。
-                给不出页码时整行不渲染（滚动模式、还没排完版），退回页脚那个百分比。 */}
-            {pagePos && (
+                给不出页码时整行不渲染（滚动模式、还没排完版），退回页脚那个百分比。
+                整行还受「页码」开关（prefs.pageNum）管 —— 关掉时这一块与那个百分比
+                一起消失，底部只剩那条 1px 进度线。 */}
+            {prefs.pageNum && pagePos && (
               <div
                 className="page-nos"
                 data-cols={pagePos.pages.length}
@@ -2236,7 +2250,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         <i style={{ width: `${Math.round(percent * 100)}%` }} />
       </div>
       {/* 页码给得出时它就画在纸上（见 .page-nos），这里只剩百分比这一个兜底 */}
-      {!pagePos && <div className="reader-hint">{`${Math.round(percent * 100)}%`}</div>}
+      {prefs.pageNum && !pagePos && <div className="reader-hint">{`${Math.round(percent * 100)}%`}</div>}
     </div>
   )
 }

@@ -1282,7 +1282,8 @@ html[data-os='mac'] .titlebar {
   bottom: var(--page-foot-pad, 28px);
   transform: translateX(-50%);
   z-index: 16;
-  font-size: 14px;
+  /* 跟 `.page-nos` 同步（同一块地方的两个分支），13.5px */
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
@@ -1317,10 +1318,11 @@ html[data-os='mac'] .titlebar {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--pg-gap, 0);
-  /* 页码要一眼看得见 —— 主人要求比原来的 11px 放大一档。
+  /* 页码要一眼看得见 —— 比最初的 11px 放大过一档，主人看过真机后又收了半号
+     （14 → 13.5px，字号滑块是整号的，这里只能写小数值）。
      跟 `.reader-hint` 用同一个值：两者是同一块地方的两个分支
      （给得出页码就用这里的数字，给不出才退回那个百分比）。 */
-  font-size: 14px;
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
   pointer-events: none;
