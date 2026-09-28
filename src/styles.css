@@ -53,10 +53,19 @@ html[data-os='windows'] #root {
   background: var(--bg);
   border-radius: 10px;
   overflow: hidden;
+  /* 一圈发丝边线。窗口是透明的，四角切出来的弧线本身没有描边 ——
+     在深色桌面上看着就像「缺了一角」。补上这条线，窗口才有轮廓。
+     box-sizing 必须显式给 border-box：高度是按 100% 撑的，
+     多出来的 2px 会把整个内容顶出窗口。 */
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
 }
 
 html[data-os='windows'][data-maximized='true'] #root {
   border-radius: 0;
+  /* 最大化时窗口贴着屏幕边，四边不需要轮廓线。
+     只把颜色清掉、**不删这一条边框** —— 删了会少 1px，还原时内容要跳一下。 */
+  border-color: transparent;
 }
 
 ::selection {
@@ -1302,6 +1311,8 @@ html[data-os='mac'] .titlebar {
   transition: width 0.25s ease;
 }
 
+/* 页脚那行字：**给不出页码**时才出现，显示百分比。
+   给得出页码时页码画在纸上（见下面的 .page-nos），这里整行不渲染。 */
 .reader-hint {
   position: absolute;
   left: 50%;
@@ -1310,18 +1321,56 @@ html[data-os='mac'] .titlebar {
   z-index: 16;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  /* 页码比百分比长（「第 12 / 240 页」），窄窗口下不许它折成两行 ——
-     这行字是居中定位的，一折行就会往上顶到纸上去。 */
   white-space: nowrap;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
   pointer-events: none;
   transition: opacity 0.26s ease;
 }
 
-/* 沉浸时连页脚那行字一起收起，只留底部那条发丝进度线。
+/* ---------- 页码 ----------
+   一页一个数字（没有「第」「/」这些字），摆在**那一页**的正中下方：
+   单页一屏就一个，对开时左右各一个。
+
+   为什么挂在纸张（.book-frame）里、而不是像百分比那样挂在窗口上：
+   数字要跟着**纸张几何**走。网格按「列」分格，左右各留 --pg-inset
+   （纸张外缘到正文的距离，即 bookFrame.outerPad），格间是 --pg-gap（中缝）——
+   于是每一格正好压在一列正文的中线上。
+   单页时正文本来就居中，数字也就居中；对开时两格各自居中。
+   写百分比是不行的：版面宽度档位一收窄，纸张就不等于窗口宽，25% / 75%
+   立刻与中缝对不上，而这两个数是几何算出来的。 */
+.page-nos {
+  position: absolute;
+  left: var(--pg-inset, 0);
+  right: var(--pg-inset, 0);
+  bottom: 8px;
+  z-index: 16;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--pg-gap, 0);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+
+/* 对开：两格。用属性选择器而不是把列数塞进 CSS 变量再 repeat(var(--n), 1fr) ——
+   后者虽然在 Chromium/WebKit 上也能跑，但那是「变量替换进函数参数」的边缘用法，
+   不如写死一条规则来得稳。 */
+.page-nos[data-cols='2'] {
+  grid-template-columns: 1fr 1fr;
+}
+
+.page-nos > span {
+  text-align: center;
+}
+
+/* 沉浸时连页码一起收起，只留底部那条发丝进度线。
    指引期同样收起 —— 它和底部那行说明会重叠，而且刚进门不需要看页码。 */
 .reader[data-chrome='off'] .reader-hint,
-.reader[data-tour='on'] .reader-hint {
+.reader[data-tour='on'] .reader-hint,
+.reader[data-chrome='off'] .page-nos,
+.reader[data-tour='on'] .page-nos {
   opacity: 0;
 }
 

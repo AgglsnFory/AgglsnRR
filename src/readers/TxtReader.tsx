@@ -68,6 +68,8 @@ export default function TxtReader({
   const [index, setIndex] = useState(0)
   const [page, setPage] = useState(0)
   const [pages, setPages] = useState(1)
+  /** 本章实测分出来多少**列**。页码是按列算的（一列就是一页），见下面进度上报那段 */
+  const [columnCount, setColumnCount] = useState(1)
   const [error, setError] = useState<string | null>(null)
 
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -143,11 +145,13 @@ export default function TxtReader({
     const el = innerRef.current
     if (!el || textW <= 0) {
       setPages(1)
+      setColumnCount(1)
       return
     }
     const pitch = textW + gutter
     // 横向多栏：scrollWidth 会把溢出到视口外的列也算进来，这是列式分页的通用测法
     const columns = Math.max(1, Math.round((el.scrollWidth + gutter) / pitch))
+    setColumnCount(columns)
     setPages(Math.max(1, Math.ceil(columns / cols)))
   }, [
     index,
@@ -185,22 +189,27 @@ export default function TxtReader({
     /**
      * 页码：纯文本里没有「页」这回事，只能按当前排版折算一个出来。
      *
-     * 拿**当前这一章实测的每页字数**去推，而不是塞一个「一页约多少字」的经验值：
+     * 拿**当前这一章实测的每列字数**去推，而不是塞一个「一页约多少字」的经验值：
      * 那个值换成 15 号字、或者开了双页对开就不对了，而实测值天然把字号、行距、
      * 窗口宽度、分栏全算了进去 —— 排版一变，页数本来就该跟着变。
-     *   每页字数 = 本章字数 / 本章实测页数
-     *   总页数   = 全书字数 / 每页字数
-     * 前面各章按同一个「每页字数」折算，所以页码**沿全书单调连续**，
+     *   每列字数 = 本章字数 / 本章实测列数
+     *   总页数   = 全书字数 / 每列字数
+     * 前面各章按同一个「每列字数」折算，所以页码**沿全书单调连续**，
      * 不会出现「一进新章页码又跳回第 1 页」。
+     *
+     * 按**列**而不是按幅算：双页对开时一屏两页，屏幕上左右各要一个页码，
+     * 而幅号乘不出列号（一翻是 +2 不是 +1）。所以一列就是一页，
+     * `safePage × cols` 才是这一幅第一列的序号。
      *
      * 滚动模式下不给：那时一章就是一屏，「翻到第几页」不成立。
      */
     let pos: PagePos | undefined
-    if (!scrolled && chapter.text.length > 0) {
-      const perPage = chapter.text.length / pageCount
-      const total = Math.max(1, Math.round(bookChars / perPage))
+    if (!scrolled && chapter.text.length > 0 && columnCount > 0) {
+      const perCol = chapter.text.length / columnCount
+      const total = Math.max(1, Math.round(bookChars / perCol))
       const before = chapters.slice(0, index).reduce((n, c) => n + c.text.length, 0)
-      pos = { index: Math.min(total, Math.floor(before / perPage) + safePage + 1), total }
+      const first = Math.floor(before / perCol) + safePage * cols
+      pos = { pages: Array.from({ length: cols }, (_, i) => Math.min(total, first + i + 1)) }
     }
 
     onProgress(
@@ -208,7 +217,7 @@ export default function TxtReader({
       Math.min(1, Math.max(0, percent)),
       pos,
     )
-  }, [chapters, index, safePage, pageCount, scrolled, bookChars, onProgress])
+  }, [chapters, index, safePage, pageCount, scrolled, bookChars, cols, columnCount, onProgress])
 
   const goToChapter = useCallback((i: number, p = 0) => {
     setIndex(i)

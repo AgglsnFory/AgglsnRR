@@ -41,18 +41,27 @@ const MIME: Record<string, string> = {
  * 「当前这套排版下这一屏算第几页 / 一共多少屏」，跟 Apple Books 的口径一致。
  *
  * 只用三个数，全是 foliate 自己维护的：
- *   · `renderer.pages` / `renderer.page` —— 当前这一节分出来多少屏、现在在第几屏
+ *   · `renderer.pages` / `renderer.page` —— 当前这一节分出来多少**幅**、现在在第几幅
  *     （`<foliate-paginator>` 暴露的 getter，paginator.js:805。注意不是它内部那个
  *     私有的 `class View`，那个拿不到）
  *   · `book.sections[i].size` —— 每节的字节数，跟 foliate 内部算章节进度用的是同一份
- * 于是「一屏多少字节」= 本节字节 / 本节屏数，再除全书字节就是总屏数。
+ * 于是「一屏多少字节」= 本节字节 / 本节幅数，再除全书字节就是总幅数。
+ *
+ * ⚠️ `page` / `pages` 的单位是**幅**（一个滚动步长 = 一屏），不是列 ——
+ *    paginator 的 `#scrollToPage()` 按 `size × page` 定位，而 `size` 取的是
+ *    `#container` 的宽度（整屏）。所以双页对开时一翻是 `page + 1` 而页码是 +2，
+ *     换算必须 `screenNo × cols`，直接把手里的幅号当页号用会每翻一屏少算一页。
+ *    （另一个佐证：`renderer.pages` 两头各多算一屏 —— paginator 把 element 宽度
+ *     撑成 `内容宽 + size×2`，fraction 也写的是 `(page−1)/(pages−2)`。
+ *     这里刻意**不**去减它：本文件本来就是估算，减 2 会让「每屏多少字节」这个
+ *     比例跟着漂，而绝对准确度本来就做不到。见 BUG_LIST 的 V-23，真机对着翻一页看。）
  *
  * ⚠️ 节与节之间密度不会完全一样（插图多的一节屏数偏多），所以总数是**估算**。
  * 但它按字节比例把各节的屏数摊开，不会出现「读到 90% 页码才走一半」那种断裂。
  * ⚠️ 三个数里任何一个拿不到（滚动模式、还没排完版、`linear="no"` 的节）就返回
  * undefined —— 页脚会退回显示百分比，而不是显示一个编出来的页码。
  */
-function pagePos(view: any, detail: any): PagePos | undefined {
+function pagePos(view: any, detail: any, fallbackCols: number): PagePos | undefined {
   const { renderer, book } = view ?? {}
   const screens = renderer?.pages
   const screen = renderer?.page
@@ -69,7 +78,22 @@ function pagePos(view: any, detail: any): PagePos | undefined {
 
   const total = Math.max(1, Math.round((screens * whole) / size))
   const before = sizes.slice(0, here).reduce((a: number, b: number) => a + b, 0)
-  return { index: Math.min(total, Math.floor((before / size) * screens) + screen + 1), total }
+  /**
+   * 一屏几列，优先用 foliate 自己算出来的那个数。
+   *
+   * `max-column-count` 只是我们的**意图**：窗口不够宽时 foliate 会把对开自己降级成
+   * 单页（paginator.js 里 `divisor = min(maxColumnCount, ceil(size / maxInlineSize))`，
+   * 结果写在 `renderer.columnCount` 上）。两边不一致时以实际渲染为准。
+   *
+   * ⚠️ 滚动模式下一律按一列算：那个分支不走重排，`columnCount` 会**留着上一次分页时
+   * 的值**（对开看完切到滚动 → 页脚会冒出两个数字）。
+   */
+  const unit = renderer?.scrolled ? 1 : Number(renderer?.columnCount) || fallbackCols
+  // 幅号（0 起）→ 列号：一屏 unit 列，所以整屏整体平移
+  const screenNo = Math.min(total - 1, Math.floor((before / size) * screens) + screen)
+  return {
+    pages: Array.from({ length: unit }, (_, i) => Math.min(total * unit, screenNo * unit + i + 1)),
+  }
 }
 
 function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
@@ -427,7 +451,7 @@ export default function FoliateReader({
           cbRef.current.onProgress(
             cfiOf(detail),
             Number(detail.fraction) || 0,
-            pagePos(view, detail),
+            pagePos(view, detail, frameRef.current.cols),
           )
         })
 

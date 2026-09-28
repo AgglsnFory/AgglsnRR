@@ -152,16 +152,6 @@ export default function ComicReader({
     }
   }, [info, initialLocator])
 
-  // ---- 进度上报 ----
-  useEffect(() => {
-    if (!total) return
-    // 漫画也是固定版式：一页就是一张图，页码就是图片序号
-    cbRef.current.onProgress(String(page), Math.min(1, page / total), {
-      index: page,
-      total,
-    })
-  }, [page, total])
-
   /** 双页时每一幅的起始页（跟 PDF 一致：永远是奇数页起） */
   const spreadStart = cols === 2 ? Math.floor((page - 1) / 2) * 2 + 1 : page
   const slots = useMemo(
@@ -169,6 +159,16 @@ export default function ComicReader({
       Array.from({ length: cols }, (_, i) => spreadStart + i).filter((n) => n >= 1 && n <= total),
     [cols, spreadStart, total],
   )
+
+  // ---- 进度上报 ----
+  useEffect(() => {
+    if (!total) return
+    // 漫画也是固定版式：一页就是一张图，页码就是图片序号。
+    // 日漫对开时左右顺序是反的（CSS 把 .comic-spread 设成 row-reverse），
+    // 所以这里也翻一道 —— 交给界面的永远是「屏幕上从左到右」的顺序
+    const shown = rtl ? [...slots].reverse() : slots
+    cbRef.current.onProgress(String(page), Math.min(1, page / total), { pages: shown })
+  }, [page, total, slots, rtl])
 
   // ---- 对外 API ----
   useEffect(() => {

@@ -554,19 +554,6 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     [book.id],
   )
 
-  /**
-   * 页脚中间那行字：优先页码，给不出页码才退回百分比。
-   *
-   * 滚动模式下「翻到第几页」本来就不成立，可重排的书在排版完成前也算不出来
-   * （两个都见 types.ts 的 PagePos）。`total` 为 0 表示引擎只报得出当前位置、
-   * 报不出总数 —— 那时只写「第 X 页」，不编一个总数出来。
-   */
-  const footLabel = pagePos
-    ? pagePos.total > 1
-      ? `第 ${pagePos.index} / ${pagePos.total} 页`
-      : `第 ${pagePos.index} 页`
-    : `${Math.round(percent * 100)}%`
-
   const handleToc = useCallback((items: TocItem[]) => setToc(items), [])
 
   /**
@@ -1609,6 +1596,29 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 </span>
               </span>
             )}
+
+            {/* 页码：一页一个数字，摆在**那一页**的正中下方。
+                所以它必须挂在纸张里、按「列」分格 —— `--pg-inset` 是纸张外缘到正文的
+                距离（bookFrame.outerPad），单页时左右对称、数字落回纸张正中，
+                对开时左右两格各自居中。用网格而不是百分比：中缝宽度是几何算出来的，
+                写死一个 25% 迟早跟中缝对不上。
+                给不出页码时整行不渲染（滚动模式、还没排完版），退回页脚那个百分比。 */}
+            {pagePos && (
+              <div
+                className="page-nos"
+                data-cols={pagePos.pages.length}
+                style={
+                  {
+                    '--pg-inset': `${frame.outerPad}px`,
+                    '--pg-gap': `${frame.gutter}px`,
+                  } as CSSProperties
+                }
+              >
+                {pagePos.pages.map((n, i) => (
+                  <span key={i}>{n}</span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2211,7 +2221,8 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       <div className="reader-foot">
         <i style={{ width: `${Math.round(percent * 100)}%` }} />
       </div>
-      <div className="reader-hint">{footLabel}</div>
+      {/* 页码给得出时它就画在纸上（见 .page-nos），这里只剩百分比这一个兜底 */}
+      {!pagePos && <div className="reader-hint">{`${Math.round(percent * 100)}%`}</div>}
     </div>
   )
 }

@@ -171,12 +171,11 @@ export default function PdfReader({
   // ---- 进度上报 ----
   useEffect(() => {
     if (!numPages) return
-    // PDF 是固定版式，页码就是文件里那个页码，不用估也不用折算
-    cbRef.current.onProgress(String(page), Math.min(1, page / numPages), {
-      index: page,
-      total: numPages,
-    })
-  }, [page, numPages])
+    // PDF 是固定版式，页码就是文件里那个页码，不用估也不用折算。
+    // 报的是**这一幅上看得见的那几页**（对开时两个，单页时一个），顺序与它们
+    // 在屏幕上从左到右的顺序一致 —— .pdf-spread 是普通 flex，slots 就是这个顺序
+    cbRef.current.onProgress(String(page), Math.min(1, page / numPages), { pages: slots })
+  }, [page, numPages, slots])
 
   // ---- 翻页 / 跳转 API ----
   useEffect(() => {
