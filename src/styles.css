@@ -1279,7 +1279,7 @@ html[data-os='mac'] .titlebar {
   left: 50%;
   /* 与 `.page-nos` 用同一个底距 —— 两者是同一块地方的两个分支，
      不该一个在窗口底、一个在纸张底（阅读态纸张是铺满窗口的）。 */
-  bottom: var(--page-foot-pad, 32px);
+  bottom: var(--page-foot-pad, 28px);
   transform: translateX(-50%);
   z-index: 16;
   font-size: 14px;
@@ -1298,7 +1298,8 @@ html[data-os='mac'] .titlebar {
    数字要跟着**纸张几何**走。网格按「列」分格，左右各留 --pg-inset
    （纸张外缘到正文的距离，即 bookFrame.outerPad），格间是 --pg-gap（中缝）——
    于是每一格正好压在一列正文的中线上。
-   单页时正文本来就居中，数字也就居中；对开时两格各自居中。
+   单页时正文本来就居中，数字也就居中；对开时两格各自贴到**自己那一页文字**
+   的外缘（左页齐左、右页齐右，见下面那两条规则）。
    写百分比是不行的：版面宽度档位一收窄，纸张就不等于窗口宽，25% / 75%
    立刻与中缝对不上，而这两个数是几何算出来的。 */
 .page-nos {
@@ -1307,11 +1308,11 @@ html[data-os='mac'] .titlebar {
   right: var(--pg-inset, 0);
   /* 底距跟着「上下边距」走：那条边距就是正文与纸张边缘之间的空白带，
      页码本来长在带子里（纸质书的页脚位置）。换算与封顶见 bookFrame.ts 的
-     pageNoOffset() —— 边距默认 40 时这里是 32；滑块拉到最大的 140 也只到 56，
+     pageNoOffset() —— 边距默认 40 时这里是 28；滑块拉到最大的 140 也只到 56，
      页码不会跟着爬到页面中部去跟正文抢视线。
      ⚠️ 纠正一次误判：曾以为「正文一路排到纸张底边、末行底下只剩分页余量」，
      那只是看了 `.reader-host` 的 CSS —— 实际四个引擎都按 marginY 给正文留上下白。 */
-  bottom: var(--page-foot-pad, 32px);
+  bottom: var(--page-foot-pad, 28px);
   z-index: 16;
   display: grid;
   grid-template-columns: 1fr;

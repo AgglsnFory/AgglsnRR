@@ -107,7 +107,9 @@ export function opticalTopPad(fontSize: number): number {
  * 没有地方留给页脚了。这是「把边距调到极小」的必然代价，不另做特殊处理。
  */
 const PAGE_NO_MAX = 56
-const PAGE_NO_RATIO = 0.8
+/* 比例与封顶都是主人看着真机调出来的：0.8 那档在默认边距（40）下页码落在 32px，
+   他说「太上了」，收到 0.7 —— 默认边距下 28px。再要动就调这两个数。 */
+const PAGE_NO_RATIO = 0.7
 export function pageNoOffset(marginY: number): number {
   return Math.min(PAGE_NO_MAX, Math.round(marginY * PAGE_NO_RATIO))
 }
