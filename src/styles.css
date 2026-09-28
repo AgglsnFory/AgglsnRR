@@ -1710,6 +1710,19 @@ html[data-os='mac'] .titlebar {
   justify-content: center;
 }
 
+/* 分栏正文的剪裁盒。宽度由 TxtReader 注入 = 版心宽 contentW。
+   ⚠️ 它**只**干一件事：把溢出的列裁在版心边界上。
+   宽度别改成 100% / 纸张宽 —— 纸张比版心宽（两侧各一条 outerPad 白边），
+   在纸张那层裁剪，左右两条缝里透出来的就是相邻页的字（主人报的「左右
+   边缘都有上下页的内容露出来」就是这么来的）。
+   也不要把 overflow 挪到 .txt-columns-inner 上：那会把分栏测算要读的
+   scrollWidth 换成另一个语义，列数就数不准了。 */
+.txt-clip {
+  flex: none;
+  align-self: stretch;
+  overflow: hidden;
+}
+
 .txt-columns-inner {
   flex: none;
   max-width: 100%;

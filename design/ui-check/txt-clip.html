@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<title>TXT 分栏剪裁 · A/B 样张（现状 vs 修复）</title>
+<!-- 引用**真实**样式表 -->
+<link rel="stylesheet" href="../../src/styles.css" />
+<style>
+  /* ============ 仅样张用，不参与 App 构建 ============ */
+  /* 品红画布：纸张边界一眼可辨，也用来确认探针取样位置没跑偏 */
+  body { margin: 0; background: #ff00ff; color: #000 }
+  .cap { position: absolute; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: nowrap }
+  .win {
+    position: absolute;
+    width: 800px; height: 520px;
+    overflow: hidden;
+    display: flex; flex-direction: column;   /* 高度链：.reader 是 flex:1 */
+  }
+  /* 真机上 --reader-bg / --reader-fg 由 App 注入（palette.ts:427），静态页里没有
+     那一步 —— 借主题的 --bg / --fg 顶上，只为让「有墨 / 没墨」量得出来。 */
+  .win .reader { --reader-bg: var(--bg); --reader-fg: var(--fg) }
+  /* 真机上这些排版参数是逐个 <p> 的内联样式（TxtReader 的 typeStyle），
+     写在 .txt-body 上对分栏几何是等价的 */
+  .txt-body { font-size: 18px; line-height: 1.8; letter-spacing: 0em; text-align: justify; text-indent: 2em }
+</style>
+</head>
+<body>
+  <div class="cap" style="left:40px;top:56px">A 现状 · 单页　.txt-columns 直接裁（版心 624 / 纸张 800，两侧各 88px 白边）</div>
+  <div class="cap" style="left:880px;top:56px">B 修复 · 单页　多一层 .txt-clip（宽度 = 版心 624）</div>
+  <div class="cap" style="left:40px;top:676px">C 现状 · 双页对开</div>
+  <div class="cap" style="left:880px;top:676px">D 修复 · 双页对开</div>
+
+  <!-- ========== A：现状 · 单页（translateX = -step = -624，即第 2 页） ========== -->
+  <div class="win" id="A" data-variant="old" data-cols="1" data-step="624" style="left:40px;top:80px">
+    <div class="reader"><div class="reader-stage"><div class="book-area">
+      <div class="book-frame" style="width:800px">
+        <div class="reader-host">
+          <div class="txt-columns" style="padding-top:40px;padding-bottom:40px">
+            <div class="txt-columns-inner" style="width:624px;column-width:624px;column-gap:0px;transform:translateX(-624px)">
+              <div class="txt-body"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+
+  <!-- ========== B：修复 · 单页 ========== -->
+  <div class="win" id="B" data-variant="new" data-cols="1" data-step="624" style="left:880px;top:80px">
+    <div class="reader"><div class="reader-stage"><div class="book-area">
+      <div class="book-frame" style="width:800px">
+        <div class="reader-host">
+          <div class="txt-columns" style="padding-top:40px;padding-bottom:40px">
+            <div class="txt-clip" style="width:624px">
+              <div class="txt-columns-inner" style="width:624px;column-width:624px;column-gap:0px;transform:translateX(-624px)">
+                <div class="txt-body"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+
+  <!-- ========== C：现状 · 双页对开（textW 276 / gutter 72 / step 696） ========== -->
+  <div class="win" id="C" data-variant="old" data-cols="2" data-step="696" style="left:40px;top:700px">
+    <div class="reader"><div class="reader-stage"><div class="book-area">
+      <div class="book-frame" style="width:800px">
+        <div class="reader-host">
+          <div class="txt-columns" style="padding-top:40px;padding-bottom:40px">
+            <div class="txt-columns-inner" style="width:624px;column-width:276px;column-gap:72px;transform:translateX(-696px)">
+              <div class="txt-body"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+
+  <!-- ========== D：修复 · 双页对开 ========== -->
+  <div class="win" id="D" data-variant="new" data-cols="2" data-step="696" style="left:880px;top:700px">
+    <div class="reader"><div class="reader-stage"><div class="book-area">
+      <div class="book-frame" style="width:800px">
+        <div class="reader-host">
+          <div class="txt-columns" style="padding-top:40px;padding-bottom:40px">
+            <div class="txt-clip" style="width:624px">
+              <div class="txt-columns-inner" style="width:624px;column-width:276px;column-gap:72px;transform:translateX(-696px)">
+                <div class="txt-body"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+
+<pre id="probe" style="position:absolute;left:0;top:1260px;font:11px/1.3 monospace"></pre>
+<script>
+  // ---- 灌正文（量要够：单页约 440 字/栏、对开约 200 字/栏，4700 字够翻十页） ----
+  const BASE = '夜里下了雨，檐角的水声一整夜没停。他翻过一页，又翻过一页，把那些看不出年代的字句一行行读下去，直到窗纸泛出灰白。'
+  const paras = []
+  for (let i = 1; i <= 90; i++) paras.push('【段' + i + '】' + BASE)
+  for (const win of document.querySelectorAll('.win')) {
+    const body = win.querySelector('.txt-body')
+    body.innerHTML = paras.map((t) => '<p>' + t + '</p>').join('')
+  }
+
+  // ---- 探针：命中测试（elementFromPoint 会遵守祖先的 overflow 剪裁，
+  //      所以「这条白边上命中了 .txt-body」等价于「相邻页的字真的画到了这里」） ----
+  const hits = (x0, x1, y0, y1) => {
+    let n = 0, h = 0
+    for (let x = x0 + 2; x <= x1 - 2; x += 5)
+      for (let y = y0 + 2; y <= y1 - 2; y += 5) {
+        n++
+        const el = document.elementFromPoint(x, y)
+        if (el && el.closest && el.closest('.txt-body')) h++
+      }
+    return h + '/' + n
+  }
+
+  const out = ['PROBE|viewport=' + innerWidth + 'x' + innerHeight]
+  for (const win of document.querySelectorAll('.win')) {
+    const r = win.getBoundingClientRect()
+    const inner = win.querySelector('.txt-columns-inner')
+    const y0 = r.top + 60, y1 = r.bottom - 60
+    const cols = win.dataset.cols
+    // 左右白边（outerPad = 88）—— 这里**不该**有字
+    const left = hits(r.left, r.left + 88, y0, y1)
+    const right = hits(r.right - 88, r.right, y0, y1)
+    // 对照：版心内第一栏（[88,176]）—— 这里**必须**有字，否则探针本身是坏的
+    const ctrl = hits(r.left + 88, r.left + 176, y0, y1)
+    out.push(
+      'PROBE|' + win.id + '|variant=' + win.dataset.variant + '|cols=' + cols +
+      '|leak_left=' + left + '|leak_right=' + right +
+      '|ctrl_in_text=' + ctrl +
+      '|inner_scrollW=' + inner.scrollWidth + '|inner_clientW=' + inner.clientWidth +
+      '|paper=' + Math.round(r.width) + 'x' + Math.round(r.height),
+    )
+  }
+  document.getElementById('probe').textContent = out.join('\n')
+  document.title = 'probe-done'
+</script>
+</body>
+</html>

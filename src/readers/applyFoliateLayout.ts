@@ -30,7 +30,12 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
   // 少了这个属性后，`#scrollTo` 走同步分支（containerPosition = offset），
   // 依然正常返回，不会挂住 —— 已核对 paginator.js:930 的两个分支。
 
-  renderer.setStyles(`${shell(fg, bg, accent)}${p.bookStyle ? '' : typography(p)}`)
+  // 图片宽度上限 = 一列正文的宽度。分页时列宽是 `textW`；滚动模式下列宽由
+  // foliate 按 `max-inline-size` 撑满（body 的 max-width 就是 maxInline），
+  // 两者口径不同，所以要分别给 —— 给错了只会让插图比正文窄或宽一截。
+  const imgCap = p.readerMode === 'scrolled' ? f.maxInline : f.textW
+
+  renderer.setStyles(`${shell(fg, bg, accent, imgCap)}${p.bookStyle ? '' : typography(p)}`)
 }
 
 /**
@@ -39,9 +44,11 @@ export function applyFoliateLayout(renderer: any, p: Prefs, f: BookFrame): void 
  *
  * 底色不让步的理由很实际：书自带的 `body { background: white }` 比主题更强势，
  * 让书说了算就等于放弃了日夜主题 —— 深色主题下打开一本白底书会直接把人晃瞎。
- * 图片那条也留着：它是防止整页被一张超宽图撑破的兜底，不是排版偏好。
+ * 图片那两条也留着：它们是防止版面被一张超宽图撑破的兜底，不是排版偏好。
  */
-function shell(fg: string, bg: string, accent: string): string {
+function shell(fg: string, bg: string, accent: string, imgCap: number): string {
+  // 兜底：几何还没算出来时（textW 为 0）不能写 0px，那会把插图整个压没。
+  const cap = imgCap > 0 ? `${imgCap}px` : '100%'
   return `
     /* ⚠️ 这一行是「纸色」真正的落点，不是可选项。
        foliate 在 iframe load 时把当时的背景抓走存成 docBackground
@@ -65,7 +72,33 @@ function shell(fg: string, bg: string, accent: string): string {
          它只在"被 foliate 读到"的那一刻起作用，真正画纸的是 --theme-bg-color */
       background: ${bg};
     }
-    img, svg, video { max-width: 100%; height: auto; }
+    /* ---- 插图不许比自己所处的那一列更宽 ----
+       分栏排版里，内容一旦越过自己的列**不会被裁掉**，而是直接画进相邻列的
+       地盘 —— CSS 多列里「列」不是裁切容器。于是超宽插图的右半截留在下一列的
+       位置上，翻页之后就从新页的左缘露出来一条。
+       ⚠️ 这条必须 !important，落点比看上去讲究：
+       foliate 给图片钉宽度时是**先读一次 computed style 再决定钉什么**
+       （paginator.js 的 setImageSize）：它信任作者写的 max-width，只对高度强制。
+       而它读的那一刻（章节 load → 我们的样式表已注入 → 才 render → columnize）
+       正好在我们之后，所以这里加 !important 会被它**原样采纳**并钉到元素上。
+       这是它留给我们的口子，不是硬碰。（它的 setStyles 在 #goTo 的 onLoad 里，
+       比 #beforeRender → columnize 早一步，时序见 paginator.js:1040-1046。）
+       ⚠️ 宽度用 px 而不是 100%：百分比是相对**包含块**解析的，书上但凡有个
+       比列还宽的 div/figure 包着插图，100% 就跟着一起超；px 直接钉死在列宽上，
+       包含块再宽也没用。（max-width 只会收窄、不会撑大，所以钉 px 是安全的。） */
+    img, svg, video { max-width: ${cap} !important; height: auto; }
+
+    /* ---- 独占一段的插图不能被首行缩进推出去 ----
+       缩进是把**整行**右移，而已经占满列宽的插图右移多少就溢出多少。
+       只管「图是这一段第一个孩子」那种（常见的 <p><img></p> 与 <p><a><img></a></p>）：
+       正文里夹着行内小图标的那种段落不动它，缩进照旧。
+       ⚠️ 单独成规则，不要跟别的选择器合并 —— :has() 在旧内核上不认，
+       浏览器会把**整条规则**丢掉，合并了就等于把别的声明一起丢掉。 */
+    p:has(> img:first-child),
+    p:has(> svg:first-child),
+    p:has(> video:first-child),
+    p:has(> a:first-child > img),
+    p:has(> a:first-child > svg) { text-indent: 0 !important; }
     a { color: ${accent}; }
     ::selection { background: color-mix(in srgb, ${accent} 26%, transparent); }
   `

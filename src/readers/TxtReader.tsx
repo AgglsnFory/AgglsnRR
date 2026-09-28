@@ -289,22 +289,30 @@ export default function TxtReader({
       className="txt-columns"
       style={{ paddingTop: prefs.marginY, paddingBottom: prefs.marginY }}
     >
-      <div
-        ref={innerRef}
-        className="txt-columns-inner"
-        style={{
-          width: `${frame.contentW}px`,
-          columnWidth: `${textW}px`,
-          columnGap: `${gutter}px`,
-          transform: `translateX(-${safePage * step}px)`,
-        }}
-      >
-        <div className="txt-body">
-          {body.map((p, i) => (
-            <p key={i} style={typeStyle}>
-              {p}
-            </p>
-          ))}
+      {/* 剪裁盒：宽度**正好等于版心**（不是纸张宽）。
+          列是横向溢出的，版面之外那些列就是「下一页」；而 CSS 多列里
+          **列不是裁切容器**，溢出的列会一路画到纸张上去。纸张比版心宽
+          （两侧各一条 outerPad 白边，见 bookFrame），所以在纸张那层裁剪
+          等于在左右各留一条缝 —— 缝里透出来的正是上一页的尾、下一页的头。
+          宽度由 JS 注入，所以剪裁是跟着版心走的，改字号/栏宽都不用手工对。 */}
+      <div className="txt-clip" style={{ width: `${frame.contentW}px` }}>
+        <div
+          ref={innerRef}
+          className="txt-columns-inner"
+          style={{
+            width: `${frame.contentW}px`,
+            columnWidth: `${textW}px`,
+            columnGap: `${gutter}px`,
+            transform: `translateX(-${safePage * step}px)`,
+          }}
+        >
+          <div className="txt-body">
+            {body.map((p, i) => (
+              <p key={i} style={typeStyle}>
+                {p}
+              </p>
+            ))}
+          </div>
         </div>
       </div>
     </div>
