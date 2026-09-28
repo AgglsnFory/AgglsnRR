@@ -42,6 +42,8 @@ export default function ComicReader({
 }: ReaderProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** 分页模式下的这一幅。翻页动画复印「当前这一幅」用的就是它，见 onReady */
+  const spreadRef = useRef<HTMLDivElement>(null)
   const infoRef = useRef<ComicInfo | null>(null)
 
   /** 已经拿到 Blob URL 的页：页号 -> URL。页号从 1 开始，跟 locator 一致 */
@@ -208,6 +210,14 @@ export default function ComicReader({
           })
         }
       },
+      // 翻页动画要复印「当前这一幅」。给整幅而不是里面某一张 `.comic-page`：
+      // 对开时那是**一张纸上的两页**，只抄一页会让纸缺半边。
+      // 里面的 `<img src=blob:…>` 克隆一份就够 —— 解码后的位图是共享的，
+      // 不会因为多一份就走一遍网络或解码。
+      //
+      // 滚动模式下这一幅不存在（渲染的是另一棵子树），ref 自然是 null，
+      // 复印件落在空档上，正好 —— 滚动模式本来就没有翻页动画。
+      pageSource: () => spreadRef.current,
     })
   }, [total, scrolled, cols])
 
@@ -268,6 +278,7 @@ export default function ComicReader({
       style={{ width: frame.textW }}
     >
       <div
+        ref={spreadRef}
         className="comic-spread"
         data-rtl={rtl ? 'true' : undefined}
         style={{ gap: `${frame.gutter}px`, paddingTop: prefs.marginY, paddingBottom: prefs.marginY }}

@@ -671,8 +671,8 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
       // 复印「要翻走的那一页」贴到纸上。必须在 go() **之前**：
       // go() 一执行，那一页在文档里就不存在了，只能提前留一份。
-      // （拿不到正文 iframe 时它什么都不做，纸上就还是原来那张没有内容的白纸。）
-      pageMirror.current.sync(flipPageRef.current, nav.pageFrame?.() ?? null)
+      // 引擎给不出源（比如还没渲染好）时纸上是空的，翻页动画照播。
+      pageMirror.current.sync(flipPageRef.current, nav.pageSource?.() ?? null)
 
       // ① 纸以全透明出现（帘子的 0%）。
       // flushSync：必须让这张纸**先真的画出来**，否则盖纸与换页可能落在两次绘制里。

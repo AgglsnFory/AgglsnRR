@@ -91,6 +91,8 @@ export default function PdfReader({
 }: ReaderProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** 分页模式下的这一幅。翻页动画复印「当前这一幅」用的就是它，见 onReady */
+  const spreadRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<any>(null)
   const restored = useRef(false)
   const scrolled = prefs.readerMode === 'scrolled'
@@ -210,6 +212,14 @@ export default function PdfReader({
         const el = scrollRef.current
         if (el && scrolled) el.scrollTop = (clamped - 1) * (frame.textW * ratio + 16)
       },
+      // 翻页动画要复印「当前这一幅」。给整幅（`.pdf-spread`）而不是里面某个
+      // `.pdf-page`：对开时那是**一张纸上的两页**，只抄一页会让纸缺半边。
+      // 里面是 canvas，`cloneNode` 搬不动位图 —— 那件事由 PageMirror 负责，
+      // 引擎这边只管把节点交出去。
+      //
+      // 滚动模式下这一幅不存在（渲染的是另一棵子树），ref 自然是 null，
+      // 复印件落在空档上，正好 —— 滚动模式本来就没有翻页动画。
+      pageSource: () => spreadRef.current,
     })
   }, [numPages, scrolled, cols, frame.textW, ratio])
 
@@ -273,6 +283,7 @@ export default function PdfReader({
   return (
     <div ref={stageRef} className="pdf-stage" data-flow="page">
       <div
+        ref={spreadRef}
         className="pdf-spread"
         style={{ gap: `${frame.gutter}px`, paddingTop: prefs.marginY, paddingBottom: prefs.marginY }}
       >

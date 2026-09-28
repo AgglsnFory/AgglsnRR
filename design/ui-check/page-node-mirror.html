@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PageMirror 节点路线 —— 克隆落点与 canvas 位图</title>
+<!-- ★ 引**真样式表**。要验的正是"克隆体在真样式下摆得对不对"：
+     .flip-page > .page-mirror 那条定位、以及 .txt-clip / .pdf-spread / .comic-spread
+     各自那条布局规则，缺一条这个量测就不算数。
+     ⚠️ 样张自己的台面必须写在它**后面** —— 同权重时后写的赢。 -->
+<link rel="stylesheet" href="../../src/styles.css">
+<style>
+  body { margin: 0; background: #888; font: 12px/1.5 monospace; }
+  /* 纸张尺寸用行内样式给（真机上由 bookFrame 算出来） */
+  pre { margin: 12px; background: #111; color: #0f0; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<!-- 真样式表里的 .book-frame / .reader-host / .flip / .flip-page 原样用 -->
+<div class="book-frame" id="bookFrame" style="width: 1240px; height: 700px">
+  <div class="reader-host" id="readerHost" style="top: 9px"></div>
+  <span class="flip" data-dir="next" data-phase="0" data-idle="false">
+    <span class="flip-face flip-front">
+      <span class="flip-page" id="flipPage"></span>
+    </span>
+  </span>
+</div>
+<pre id="probe">…</pre>
+
+<script>
+  // 无头跑的时候没有控制台可看，任何一步抛错都要落到 probe 上 ——
+  // 只留一个"…"会让人以为是量测没跑，其实是脚本早退了。
+  const trace = (e) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += `\n[错] ${e.message || e.reason || e.error || e.type || e}\n${(e.error || {}).stack || ''}`
+  }
+  // 模块里抛的错不会冒泡到 window，必须用**捕获**阶段才收得到
+  addEventListener('error', trace, true)
+  addEventListener('unhandledrejection', trace)
+</script>
+
+<script type="module">
+import { PageMirror } from './pageMirror.bundle.js'
+
+const out = []
+const say = (s) => { out.push(s); document.getElementById('probe').textContent = out.join('\n') }
+say('① 脚本起来了')
+
+const host = document.getElementById('flipPage')
+const readerHost = document.getElementById('readerHost')
+const mirror = new PageMirror()
+
+/* ⚠️ 等外链样式表生效。判据取一条**只有 styles.css 才有**的声明（.book-frame 的
+   position: relative）—— 比"等 load 事件"稳，也顺便证明样式表真的进来了。
+   不要用 requestAnimationFrame 轮询：`--virtual-time-budget` 下它不保证触发。 */
+const frame = document.getElementById('bookFrame')
+for (let i = 0; i < 50 && getComputedStyle(frame).position !== 'relative'; i += 1) {
+  await new Promise((r) => setTimeout(r, 10))
+}
+say(`② styles.css ${getComputedStyle(frame).position === 'relative' ? '已生效' : '**没进来**（下面的量测不作数）'}`)
+
+/* ---- 量测小工具 ---- */
+const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } }
+const maxAbs = (arr) => arr.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+/** 逐项对齐两批同级元素的矩形，返回最大横差/纵差/宽差/高差 */
+function align(a, b) {
+  const n = Math.min(a.length, b.length)
+  const dx = [], dy = [], dw = [], dh = []
+  for (let i = 0; i < n; i += 1) {
+    dx.push(b[i].x - a[i].x); dy.push(b[i].y - a[i].y)
+    dw.push(b[i].w - a[i].w); dh.push(b[i].h - a[i].h)
+  }
+  return { n, dx: maxAbs(dx), dy: maxAbs(dy), dw: maxAbs(dw), dh: maxAbs(dh) }
+}
+const clear = () => { readerHost.innerHTML = ''; mirror.sync(host, null) }
+
+/* ⚠️ 纸张宽度要报出来。`.book-frame` 有 `max-width: 100%`，无头窗口默认只有 800px 宽 ——
+   不拿 `--window-size` 钉住的话纸张会被夹窄，与真机（纸张 = 设计宽度）不是一回事。
+   几何不会因此量错（源与副本同处一个坐标系，对齐仍然成立），但"版心比纸还宽"
+   这种退化情形不该出现在验收数据里。 */
+say(`③ 纸张 ${box(frame).w} × ${box(frame).h}（书页框 1240×700），视口 ${innerWidth} × ${innerHeight}`)
+say(`   复印件槽位（.flip-page）在 ${box(host).x} , ${box(host).y}，${box(host).w} × ${box(host).h}`)
+
+/* ==================================================================
+   场景 A —— TXT：正文是一条多列 DOM，宽度/列宽/位移全在行内样式上
+   ================================================================== */
+const COLS = 2, TEXT_W = 540, GUTTER = 72
+const CONTENT_W = TEXT_W * COLS + GUTTER * (COLS - 1) // 1152
+const STEP = (TEXT_W + GUTTER) * COLS               // 1224
+
+const paras = Array.from({ length: 240 }, (_, i) =>
+  `<p style="margin:0;font:18px/1.8 serif;text-indent:2em">第 ${String(i + 1).padStart(3, '0')} 段 · 这是一行用来占位的正文，重复若干字以撑满一列，让分栏真的折起来。</p>`).join('')
+
+readerHost.innerHTML =
+  `<div class="txt-columns" style="padding-top:40px;padding-bottom:40px">
+     <div class="txt-clip" id="srcClip" style="width:${CONTENT_W}px">
+       <div class="txt-columns-inner" id="srcInner"
+            style="width:${CONTENT_W}px;column-width:${TEXT_W}px;column-gap:${GUTTER}px;transform:translateX(-${STEP}px)">
+         <div class="txt-body">${paras}</div>
+       </div>
+     </div>
+   </div>`
+
+const srcClip = document.getElementById('srcClip')
+const srcParas = [...readerHost.querySelectorAll('p')].map(box)
+mirror.sync(host, srcClip)
+
+const cloneA = host.firstElementChild
+const clsParas = [...cloneA.querySelectorAll('p')].map(box)
+const a = align(srcParas, clsParas)
+
+say('')
+say('===== 场景 A · TXT =====')
+say(`源剪裁盒 ${srcClip.offsetWidth}×${srcClip.offsetHeight}（版心宽 ${CONTENT_W}），整条分栏 ${document.getElementById('srcInner').scrollWidth}px、共 ${srcParas.length} 段`)
+say(`克隆体 class = "${cloneA.className}"，标签 ${cloneA.tagName}，display = ${getComputedStyle(cloneA).display}`)
+say(`段落逐段对齐（${a.n} 段）：|dx| ${a.dx.toFixed(3)} · |dy| ${a.dy.toFixed(3)} · |d宽| ${a.dw.toFixed(3)} · |d高| ${a.dh.toFixed(3)}`)
+say(`源剪裁盒在视口 ${box(srcClip).x.toFixed(1)} , ${box(srcClip).y.toFixed(1)} · ${box(srcClip).w} × ${box(srcClip).h}`)
+say(`克隆体定位：left ${cloneA.style.left} · top ${cloneA.style.top} · ${cloneA.style.width} × ${cloneA.style.height}`)
+// 分栏有没有重折 —— 首列段落数两边必须一样
+const inFirstCol = (bs, x0, w) => bs.filter((b) => b.x >= x0 - 0.5 && b.x < x0 + w - 0.5).length
+const cBox = box(cloneA)
+say(`首列段落数：源 ${inFirstCol(srcParas, srcParas[0].x, TEXT_W)} · 克隆 ${inFirstCol(clsParas, clsParas[0].x, TEXT_W)}`)
+
+/* 阴性对照：把克隆体宽度改成错的（800px）—— 列宽/断点必然变，段落位置整体漂移。
+   看得见 ⇒ 上面那个 0.000px 不是"量不到东西"。
+   ⚠️ 别拿"我不调 sync 直接量空盒子"当对照：那量的是"没有副本"，证明不了量测灵敏。 */
+cloneA.style.width = '800px'
+const bad = align(srcParas, [...cloneA.querySelectorAll('p')].map(box))
+say(`阴性对照（把克隆体宽度改成 800px）：最大横差 ${bad.dx.toFixed(1)}px，纵差 ${bad.dy.toFixed(1)}px`)
+say(bad.dx > 100 || bad.dy > 100 ? '  ✓ 量测灵敏' : '  ✗ 量测不灵敏，上面的结论不可信')
+clear()
+
+/* ==================================================================
+   场景 B —— PDF：正文是 canvas，cloneNode 搬不动位图
+   ================================================================== */
+/** 画一块可逐点比对的内容：一条色带 + 一排斜线 + 一句话 */
+function paint(cv, label, color) {
+  const g = cv.getContext('2d')
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height)
+  g.fillStyle = color; g.fillRect(20, 20, cv.width - 40, 120)
+  g.strokeStyle = '#123456'; g.lineWidth = 6
+  for (let i = -200; i < cv.width; i += 60) {
+    g.beginPath(); g.moveTo(i, cv.height); g.lineTo(i + 300, 0); g.stroke()
+  }
+  g.fillStyle = '#000'; g.font = '48px monospace'; g.fillText(label, 60, 400)
+}
+const cvW = 1080, cvH = 1528
+// 纸张高只有 691（.book-frame 700 − 光学补偿 9），所以 CSS 尺寸要放得下，
+// 否则 .pdf-spread 的 max-height:100% 会把它夹住 —— 那就不代表真机了
+readerHost.innerHTML =
+  `<div class="pdf-stage" data-flow="page">
+     <div class="pdf-spread" id="srcSpread" style="gap:${GUTTER}px;padding-top:40px;padding-bottom:40px">
+       <div class="pdf-page"><canvas id="cvA" width="${cvW}" height="${cvH}" style="width:400px;height:566px"></canvas></div>
+       <div class="pdf-page"><canvas id="cvB" width="${cvW}" height="${cvH}" style="width:400px;height:566px"></canvas></div>
+     </div>
+   </div>`
+const cvA = document.getElementById('cvA'), cvB = document.getElementById('cvB')
+paint(cvA, 'PAGE 7', '#c0392b'); paint(cvB, 'PAGE 8', '#2471a3')
+
+const srcSpread = document.getElementById('srcSpread')
+const srcCanvases = [...srcSpread.querySelectorAll('canvas')].map(box)
+const srcSpreadBox = box(srcSpread)
+mirror.sync(host, srcSpread)
+
+const cloneB = host.firstElementChild
+const dstCanvases = [...cloneB.querySelectorAll('canvas')]
+const b = align(srcCanvases, dstCanvases.map(box))
+const bSpread = align([srcSpreadBox], [box(cloneB)])
+
+say('')
+say('===== 场景 B · PDF =====')
+say(`canvas 数：源 ${srcCanvases.length} · 克隆 ${dstCanvases.length}`)
+say(`整幅对齐：|dx| ${bSpread.dx.toFixed(3)} · |dy| ${bSpread.dy.toFixed(3)} · |d宽| ${bSpread.dw.toFixed(3)} · |d高| ${bSpread.dh.toFixed(3)}`)
+say(`canvas 逐块对齐（${b.n} 块）：|dx| ${b.dx.toFixed(3)} · |dy| ${b.dy.toFixed(3)} · |d宽| ${b.dw.toFixed(3)} · |d高| ${b.dh.toFixed(3)}`)
+
+/** 像素级比对：跳着采一批点，数不一样的个数；顺带看副本是不是一片空白 */
+function pixDiff(from, to) {
+  const A = from.getContext('2d').getImageData(0, 0, from.width, from.height).data
+  const B = to.getContext('2d').getImageData(0, 0, to.width, to.height).data
+  let bad = 0, n = 0
+  for (let i = 0; i < A.length; i += 4 * 997) {
+    n += 1
+    if (A[i] !== B[i] || A[i + 1] !== B[i + 1] || A[i + 2] !== B[i + 2] || A[i + 3] !== B[i + 3]) bad += 1
+  }
+  return { bad, n }
+}
+const srcList = [cvA, cvB]
+for (let i = 0; i < Math.min(srcList.length, dstCanvases.length); i += 1) {
+  const d = pixDiff(srcList[i], dstCanvases[i])
+  // 色带里挑一点：那里一定是有颜色的，空白画布会在这里露馅
+  const onBand = dstCanvases[i].getContext('2d').getImageData(60, 60, 1, 1).data
+  say(`第 ${i + 1} 块：跳采 ${d.n} 点，不同 ${d.bad} 点 · 副本色带处像素 rgba(${onBand.join(',')})`)
+}
+say(`画布尺寸：源 ${cvA.width}×${cvA.height} · 克隆 ${dstCanvases[0]?.width}×${dstCanvases[0]?.height}`)
+clear()
+
+/* ==================================================================
+   场景 C —— 漫画：正文是 <img src=blob:…>（这里用 data: URL 等价替代）
+   ================================================================== */
+const mkImg = (label, color) => {
+  const cv = document.createElement('canvas')
+  cv.width = 800; cv.height = 1200
+  paint(cv, label, color)
+  return cv.toDataURL('image/png')
+}
+readerHost.innerHTML =
+  `<div class="comic-stage" data-flow="page" style="width:${TEXT_W}px">
+     <div class="comic-spread" id="srcComic" style="gap:${GUTTER}px;padding-top:40px;padding-bottom:40px">
+       <div class="comic-page"><img id="imgA" draggable="false" alt="第 1 页"></div>
+       <div class="comic-page"><img id="imgB" draggable="false" alt="第 2 页"></div>
+     </div>
+   </div>`
+const imgA = document.getElementById('imgA'), imgB = document.getElementById('imgB')
+imgA.src = mkImg('P1', '#16a085'); imgB.src = mkImg('P2', '#8e44ad')
+// 等图解码。⚠️ 用 onload + setTimeout 兜底，不要 await decode() 单独等（无头下可能不 resolve）
+await Promise.race([
+  new Promise((r) => { let k = 2; const d = () => { if (--k === 0) r() }; imgA.onload = d; imgB.onload = d; imgA.complete && d(); imgB.complete && d() }),
+  new Promise((r) => setTimeout(r, 2000)),
+])
+
+const srcComic = document.getElementById('srcComic')
+const srcImgs = [...srcComic.querySelectorAll('img')].map(box)
+mirror.sync(host, srcComic)
+
+const cloneC = host.firstElementChild
+const dstImgs = [...cloneC.querySelectorAll('img')]
+const c = align(srcImgs, dstImgs.map(box))
+
+say('')
+say('===== 场景 C · 漫画 =====')
+say(`img 数：源 ${srcImgs.length} · 克隆 ${dstImgs.length}`)
+say(`img 逐张对齐（${c.n} 张）：|dx| ${c.dx.toFixed(3)} · |dy| ${c.dy.toFixed(3)} · |d宽| ${c.dw.toFixed(3)} · |d高| ${c.dh.toFixed(3)}`)
+say(`src 是否原样带过来：${dstImgs.every((im, i) => im.src === [imgA, imgB][i].src) ? '是 ✓' : '不是 ✗'}`)
+say(`naturalWidth：源 ${imgA.naturalWidth} · 克隆 ${dstImgs[0]?.naturalWidth}`)
+clear()
+
+/* ---- 收口 ---- */
+const okA = a.dx < 0.05 && a.dy < 0.05 && a.dw < 0.05 && a.dh < 0.05 && bad.dx > 100
+const okB = b.dx < 0.05 && b.dy < 0.05 && b.dw < 0.05 && b.dh < 0.05 && bSpread.dx < 0.05
+const okC = c.dx < 0.05 && c.dy < 0.05 && c.dw < 0.05 && c.dh < 0.05
+say('')
+say(`结论：A ${okA ? '✅' : '✗'} · B ${okB ? '✅' : '✗'} · C ${okC ? '✅' : '✗'}`)
+
+document.title = 'done'
+</script>
+</body>
+</html>

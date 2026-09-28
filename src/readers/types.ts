@@ -34,11 +34,33 @@ export interface ReaderApi {
   prev: () => void
   goTo: (locator: string) => void
   /**
-   * 正文所在的 iframe，供翻页动画「复印」当前这一页用。
-   * 只有 foliate 引擎有（它把正文放在 iframe 里）；PDF / 纯文本引擎没有，
-   * 拿不到就退回原来那张没有内容的纸。
+   * 分页模式下「当前这一幅」的宿主元素 —— 翻页动画照着它复印一份，贴到那张滑走的纸上。
+   *
+   * 为什么必须由引擎自己给：只有它知道当前这一幅渲染在哪个节点上，而且这个节点
+   * **每次翻页都会整个换掉** —— foliate 是一棵书页 iframe、PDF 是 canvas、
+   * 漫画是 img、TXT 是一条带 `translateX` 的多列 DOM。界面这边一概不知道。
+   *
+   * ⚠️ 返回的是**哪一种元素**决定走哪条复印件路线，一家引擎只会给其中一种：
+   *
+   *   `HTMLIFrameElement`（foliate）     正文在书页 iframe 里 → 把源文档的样式与节点
+   *                                      **搬进另一个 iframe**。只有另一个 document 才有
+   *                                      天然的样式隔离（继承属性、宿主选择器、主题变量
+   *                                      全都进不来），否则复印件会被阅读器的主题搅成
+   *                                      另一套排版（见 pageMirror.ts）
+   *   其它 `HTMLElement`（TXT/PDF/漫画） 正文就在**本文档**里 → 直接 `cloneNode` 一份，
+   *                                      连样式都不用抄：它们本来就吃同一份 styles.css
+   *                                      与同一套主题变量，克隆出来落在纸里照样是对齐的
+   *
+   * ⚠️ 必须是**宿主文档里的元素**。`view.renderer.document` 那种内层 document 不是
+   * 元素，别拿它当返回值 —— foliate 走的是
+   * `getContents()[0].doc.defaultView.frameElement`。
+   *
+   * ⚠️ 拿不到就返回 null（还没渲染好、或这个模式下本来就没有「当前一幅」）：
+   * 纸上是空的，翻页动画照播 —— 新的一页会从纸让开的空间里露出来，只是纸上没有字。
+   * 这**不算**「引擎给不出的能力」要禁用入口的那种情况（划线 / 搜索 / 朗读）：
+   * 一张空白纸滑过去仍然是正确的观感，不是"点了没反应"。
    */
-  pageFrame?: () => HTMLIFrameElement | null
+  pageSource?: () => HTMLElement | null
   /**
    * 当前选区能不能变成一个可存的定位。
    *

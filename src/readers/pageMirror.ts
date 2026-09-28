@@ -5,23 +5,34 @@
  * 所以纸下面那一刻已经是新内容了 —— 纸上要留的旧内容只能提前留一份。
  * 复印的是**整幅**（host 多宽、可见范围就多宽），双页时那两页一起被抄下来。
  *
- * 为什么不能直接截图：正文在 foliate 的 iframe 里，跨 document 拿不到像素。
+ * ---- 两条路线，看引擎把正文放在哪儿（见 types.ts 的 pageSource）----
+ *
+ * **iframe 路线**（foliate）：正文在书页 iframe 里，跨 document 拿不到像素。
  * 但它是同源的（blob:/srcdoc），所以可以把源文档的样式与 body 子节点**原样搬进另一个 iframe**。
  * 用「另一个 iframe」而不是拷进本文档的 shadow DOM：只有另一个 document 才有天然的
  * 样式隔离 —— 继承属性（字号/字距/颜色）、宿主选择器、主题变量全都进不来，
  * 否则复印件会被阅读器的主题搅成另一套排版。
  *
- * 为什么不重算排版：foliate 把分栏参数全部写成 `<html>`/`<body>` 上的**行内 `!important`**
- * （paginator.js:287-330 —— column-width / column-gap / column-fill / height / padding），
- * 所以只要把这两条行内样式搬过来、再把宽度钉回整条分栏的宽度，列宽与断行就自动一致。
- * 位置也不用算：直接抄源 iframe 的 `getBoundingClientRect()` —— 它已经含了
- * foliate 的横向滚动（foliate 的分栏就是 `#container.scrollLeft`），
- * 而 `getBoundingClientRect` 不会被滚动祖先裁掉，正好是要的那个值。
+ * **节点路线**（TXT / PDF / 漫画）：正文就在**本文档**里，所以直接 `cloneNode` 一份。
+ * 这条路**样式一个字都不用抄** —— 它们本来吃的就是同一份 styles.css、同一套主题变量，
+ * 克隆出来落在纸里天然是对齐的（查过：这几个引擎的容器链上没有任何一层设过可继承样式，
+ * 唯一一条 `white-space: pre-wrap` 还长在被克隆的子树里面，会跟着一起过来）。
+ * 代价是 canvas：`cloneNode` 搬不动位图，得自己重画一遍（见 blitCanvases）。
  *
- * ⚠️ 复印件**自己只有一页纸那么大**（iframe 的宽高 = host 的盒子），整条分栏靠
+ * 为什么不重算排版：两条路都不重排。iframe 那条把 foliate 写在 `<html>`/`<body>` 上的
+ * **行内 `!important`**（paginator.js:287-330 —— column-width / column-gap / column-fill /
+ * height / padding）整条搬过来、再把宽度钉回源 html 实际在用的宽度，列宽与断行就自动一致。
+ * 节点那条连搬都不用搬 —— 节点自带全部布局。
+ *
+ * 位置都是量出来的，不另算一套：抄源元素的 `getBoundingClientRect()`，减去 host 的矩形。
+ * 那个值已经含了 foliate 的横向滚动（foliate 的分栏就是 `#container.scrollLeft`）、
+ * 居中的偏移、版心外白边，而 `getBoundingClientRect` 不会被滚动祖先裁掉 ——
+ * 正好是要的那个「源相对纸面」的偏移。
+ *
+ * ⚠️ iframe 路线的复印件**自己只有一页纸那么大**（宽高 = host 的盒子），整条分栏靠
  * `<html>` 上的 translate 挪进来。别改回"把整条分栏的 iframe 摆进去、靠祖先裁"：
  * 那种做法在 `.flip` 变成合成层那一帧裁切会晚一帧，漏出纸右边紧邻的那一列
- * （= 下一幅的左页），正是主人报的"点击的侧边闪出半列字"。详见 sync()。
+ * （= 下一幅的左页），正是主人报的"点击的侧边闪出半列字"。详见 syncFrame()。
  *
  * ⚠️ 唯一一件**不能只靠抄样式解决**的事：内核模式。
  * iframe 自己那份 `about:blank` 是 **BackCompat（怪异模式）**，而书页是
@@ -41,8 +52,42 @@
  */
 const fix = (v: number): number => Math.round(v * 1000) / 1000
 
+/**
+ * 把 canvas 的**位图**搬过去。
+ *
+ * `cloneNode` 只复制属性，**不复制位图** —— 克隆出来的 canvas 是一张空白
+ * （PDF 于是整页变白）。所以成对走一遍源与副本的 canvas，把画面重画一次。
+ * 两份子树是同一棵克隆出来的，`querySelectorAll` 的顺序必然一一对应。
+ *
+ * ⚠️ 只在克隆体**插进 DOM 之前**调：插进去之后再画，中间会闪一帧空画布。
+ *
+ * ⚠️ 被跨域图污染过的 canvas，`drawImage` 会直接抛。这里的 canvas 是 pdf.js
+ * 自己画的（位图来自 PDF 字节），正常不会污染；真抛了也只该缺这一块图，
+ * 不能把整次翻页带崩，所以逐块兜住。
+ */
+function blitCanvases(from: ParentNode, to: ParentNode): void {
+  const src = from.querySelectorAll<HTMLCanvasElement>('canvas')
+  const dst = to.querySelectorAll<HTMLCanvasElement>('canvas')
+  const n = Math.min(src.length, dst.length)
+  for (let i = 0; i < n; i += 1) {
+    const a = src[i]
+    const b = dst[i]
+    if (!a.width || !a.height) continue
+    try {
+      b.width = a.width
+      b.height = a.height
+      b.getContext('2d')?.drawImage(a, 0, 0)
+    } catch {
+      /* 单块画不上就空着，总比整页翻不动强 */
+    }
+  }
+}
+
 export class PageMirror {
-  private el: HTMLIFrameElement | null = null
+  /** iframe 路线的那份复印件（foliate 用） */
+  private frame: HTMLIFrameElement | null = null
+  /** 节点路线的那份复印件（TXT / PDF / 漫画用） */
+  private node: HTMLElement | null = null
   /** 复印时源文档的身份：换章会换 document，靠它判断要不要重印 */
   private from: Document | null = null
   /** 复印时源正文的宽度：改排版（字号/栏数/窗口）会让它变，也得重印 */
@@ -54,18 +99,52 @@ export class PageMirror {
    * 必须在 **go() 之前、纸还没滑之前**调 —— 那时书页停在「要翻走的那一页」。
    * host 与纸同框（CSS 里 `.flip-page` 是 `inset:0`），所以拿 host 自己的矩形当基准就够；
    * 此刻纸还在原点（transform 为 translateX(0)），量到的是它的真实盒子。
+   *
+   * `source` 给什么就走哪条路（见文件头）：iframe → 抄文档，普通元素 → 克隆节点。
    */
-  sync(host: HTMLElement | null, source: HTMLIFrameElement | null): void {
-    if (!host || !source) return
+  sync(host: HTMLElement | null, source: HTMLElement | null): void {
+    if (!host) return
 
+    /* 两条路线只能用一条，所以换路线时要把另一条那份**真的撤掉**。
+       留着的话两张复印件同时贴在纸上，下一帧就看见残留（换书、切模式都会撞上）。
+       同一个引擎的返回类型不会来回变，这里放心地一刀切。 */
+    if (source instanceof HTMLIFrameElement) {
+      this.drop(this.node)
+      this.node = null
+      this.syncFrame(host, source)
+      return
+    }
+    if (source) {
+      this.drop(this.frame)
+      this.frame = null
+      this.syncNode(host, source)
+      return
+    }
+    /* 引擎给不出内容（还没渲染好、或这个模式下本来就没有「当前一幅」）：
+       纸上是空的。⚠️ 这里**不能**直接 return 了事 —— 那会把上一页的复印件
+       留在纸上，翻页时滑走的是一张过期的字，比空白更糟。 */
+    this.drop(this.frame)
+    this.drop(this.node)
+    this.frame = null
+    this.node = null
+  }
+
+  private drop(el: HTMLElement | null): void {
+    el?.remove()
+  }
+
+  /**
+   * iframe 路线（foliate）：把源文档整个抄进另一个 iframe，整条分栏靠 `translate` 挪进来。
+   */
+  private syncFrame(host: HTMLElement, source: HTMLIFrameElement): void {
     // 注意：iframe 一旦被搬动（换父级），它的 document 会被销毁重建，
     // 所以「父级不是这个 host」时也不搬家，直接换一个新的重印。
-    const el = this.el
+    const el = this.frame
     if (!el || !el.isConnected || el.parentElement !== host || !el.contentDocument) {
-      this.el = this.mount(host)
+      this.frame = this.mountFrame(host)
       this.from = null
     }
-    const mirror = this.el
+    const mirror = this.frame
     if (!mirror) return
 
     const srcDoc = source.contentDocument
@@ -106,7 +185,44 @@ export class PageMirror {
       'transform', `translate(${x}px, ${y}px)`)
   }
 
-  private mount(host: HTMLElement): HTMLIFrameElement {
+  /**
+   * 节点路线（TXT / PDF / 漫画）：把「当前这一幅」在本文档里克隆一份，摆到同一个位置。
+   *
+   * 比 iframe 那条省事的地方：**样式一个字都不用抄**。它们本来吃的就是同一份
+   * styles.css 与同一套主题变量，克隆出来天然对齐 —— 连"把宽度钉回源值"这种补丁
+   * 都不需要，因为节点自带完整的行内布局（TXT 是 `width` + `column-width`，
+   * PDF / 漫画是 canvas / img 的自有尺寸）。
+   *
+   * 所以这里只剩两件事：把副本摆到源节点的**同一个位置**，以及把 canvas 的位图搬过去。
+   *
+   * ⚠️ **每次调用都重新克隆**，不像 iframe 那条有缓存。iframe 那边能缓存是因为
+   * 「换一章」比「翻一页」粗 —— 同一章里翻页只动滚动量。这条路线里"当前这一幅"
+   * 的 DOM 本身就是逐页重建的，没有可复用的部分。
+   */
+  private syncNode(host: HTMLElement, source: HTMLElement): void {
+    const box = host.getBoundingClientRect()
+    const r = source.getBoundingClientRect()
+
+    const clone = source.cloneNode(true) as HTMLElement
+    clone.classList.add('page-mirror')
+    clone.setAttribute('aria-hidden', 'true')
+    /* ⚠️ 与原节点一样用分数：`r` 本来就是分数（纸张居中、版心外白边都不是整数），
+       取整会让复印件与真页差最多半像素 —— 平时看不出来，在页缘上正好决定
+       「相邻那一列露不露头」。 */
+    clone.style.left = `${fix(r.left - box.left)}px`
+    clone.style.top = `${fix(r.top - box.top)}px`
+    clone.style.width = `${fix(r.width)}px`
+    clone.style.height = `${fix(r.height)}px`
+
+    // ⚠️ 位图要在**插进 DOM 之前**搬完，否则中间会闪一帧空白画布
+    blitCanvases(source, clone)
+
+    this.drop(this.node)
+    host.append(clone)
+    this.node = clone
+  }
+
+  private mountFrame(host: HTMLElement): HTMLIFrameElement {
     const el = document.createElement('iframe')
     el.className = 'page-mirror'
     // 只给同源，不给脚本：复印件是给人看的，书里的 <script> 一律不执行

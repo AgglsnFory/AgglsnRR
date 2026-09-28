@@ -521,13 +521,15 @@ export default function FoliateReader({
           prev: () => void view.prev(),
           goTo: (locator: string) => void view.goTo(locator),
           // 正文 iframe：翻页时要把「当前这一页」复印到那张纸上。
+          // 别家引擎给的是本文档里的节点（克隆即可），唯独 foliate 的正文在
+          // iframe 里 —— 那种要换个 document 才抄得动样式，见 pageMirror.ts。
           //
           // ⚠️ 不要用 `view.renderer.document` —— 那个 `document` 属于 paginator 内部的
           // `class View`（paginator.js:200），renderer 本身是 `<foliate-paginator>`（:416），
-          // **没有这个属性**。表达式恒为 undefined → pageFrame() 恒为 null →
-          // PageMirror.sync() 第一句就 return，复印件一次都没成功过，纸上永远是空白。
+          // **没有这个属性**。表达式恒为 undefined → pageSource() 恒为 null →
+          // PageMirror.sync() 复印件一次都没成功过，纸上永远是空白。
           // foliate 真正对外暴露正文文档的是 getContents()，与上面 hookKeys 同一来源。
-          pageFrame: () => {
+          pageSource: () => {
             const doc = view?.renderer?.getContents?.()?.[0]?.doc as Document | undefined
             return (doc?.defaultView?.frameElement ?? null) as HTMLIFrameElement | null
           },

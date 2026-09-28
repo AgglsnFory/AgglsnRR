@@ -1139,8 +1139,9 @@ html[data-os='mac'] .titlebar {
    （见上面那条注释），点击时不再有任何提升动作。 */
 
 /* 复印件槽位：与纸同框。PageMirror 每次翻页前按它的矩形算出复印件的位置，
-   而复印件自己就是这块盒子那么大（整条分栏靠 `<html>` 上的 translate 挪进来），
-   所以这里除了 `overflow` 之外不需要任何处理。 */
+   所以这里除了 `overflow` 之外不需要任何处理。
+   （iframe 那条路线的复印件还额外**只有这块盒子那么大**，整条分栏靠 `<html>` 上的
+   translate 挪进来；节点那条路线的复印件就是源节点本身那么大 —— 两条都由 JS 给尺寸。） */
 .flip-page {
   position: absolute;
   inset: 0;
@@ -1149,11 +1150,22 @@ html[data-os='mac'] .titlebar {
   contain: paint;
 }
 
-.flip-page > iframe {
+/* 两份复印件（foliate 的 iframe、TXT/PDF/漫画 的克隆节点）共用这一条。
+   ⚠️ 这里**只能写"摆位"，不能写 display**。
+   节点路线的复印件是**克隆出来的源节点本身**，自带它原来的 display ——
+   `.pdf-spread` 与 `.comic-spread` 都是 flex、`.txt-clip` 是块。
+   在这儿写死 `display: block` 会把它们的分栏与居中一起打散（选择器比它们各自那条
+   类规则更具体，写了就一定生效）。 */
+.flip-page > .page-mirror {
   position: absolute;
+  /* left/top/width/height 全由 PageMirror 注入 */
+}
+
+/* iframe 那条路线才需要的两句：iframe 默认 inline、默认带 2px 边框，
+   不摆平的话整条分栏会被挤窄。 */
+.flip-page > iframe.page-mirror {
   display: block;
   border: 0;
-  /* left/top/width/height 全由 PageMirror 注入 */
 }
 
 /* 滑动方向：next 的整幅向**左**退场，新的一幅自右缘露出来；prev 镜像过来。

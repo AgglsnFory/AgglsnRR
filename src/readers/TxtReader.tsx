@@ -74,6 +74,8 @@ export default function TxtReader({
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
+  /** 剪裁盒。翻页动画复印「当前这一幅」用的就是它，见 onReady 里那个 pageSource */
+  const clipRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const restored = useRef(false)
@@ -250,6 +252,13 @@ export default function TxtReader({
         const target = Number(locator)
         if (!Number.isNaN(target)) goToChapter(target)
       },
+      // 翻页动画要复印「当前这一幅」。给那个**剪裁盒**而不是外层 `.txt-columns`：
+      // 剪裁盒的矩形就是「看得见的那块版面」（宽 = 版心，高 = 正文区高），
+      // 位置量一次就准；外层带上下边距与居中，克隆出来还得自己复原这两样。
+      //
+      // 为什么用 ref 而不是把节点存进 state：`onReady` 只在依赖变化时才跑，
+      // 界面手上那个 `nav` 是**当次**的闭包 —— 只有读 ref 才能每次都拿到现节点。
+      pageSource: () => clipRef.current,
     })
   }, [onReady, next, prev, goToChapter])
 
@@ -295,7 +304,7 @@ export default function TxtReader({
           （两侧各一条 outerPad 白边，见 bookFrame），所以在纸张那层裁剪
           等于在左右各留一条缝 —— 缝里透出来的正是上一页的尾、下一页的头。
           宽度由 JS 注入，所以剪裁是跟着版心走的，改字号/栏宽都不用手工对。 */}
-      <div className="txt-clip" style={{ width: `${frame.contentW}px` }}>
+      <div ref={clipRef} className="txt-clip" style={{ width: `${frame.contentW}px` }}>
         <div
           ref={innerRef}
           className="txt-columns-inner"
