@@ -41,6 +41,41 @@ export const FLIP_EASE_DEFAULT = { start: 70, end: 45 } as const
 /** 滑杆的量程 */
 export const FLIP_EASE_RANGE = { min: 0, max: 100, step: 5 } as const
 
+/* ---- 两个旋钮 → 两个控制点：默认档与两头量程 ----
+
+   ⚠️ 默认档（70 / 45）**必须**仍然算出 (y1, x2) = (0.80, 0.391)，也就是主人现在
+   手上这一档的手感。在这之上把两头拉开，让"拖到头"真的看得出来。
+
+   为什么非拉不可（2026-09-28 主人："那个动画速度的调整好像没有效果"）：
+   上一版两头只够到 y1 0.45~0.95、x2 0.22~0.60，实测"拖到头"与默认档的**最大位置差
+   只有 30~40px**（纸宽 520px 的 6~8%），摊在 340ms 的滑动里人眼抓不住 ——
+   不是没接线，是幅度太小。这一版拉到 0.33~1.00（y1）与 0.28~0.95（x2），
+   两个对角（起手0/收尾100 与 起手100/收尾0）最大位置差 ≈ 262px。 */
+
+/** 起手：0 → 1/3，70 → 0.80（= 现状），100 → 1.0。一次线性，默认档正好落在线上 */
+const Y1_LO = 1 / 3
+const Y1_HI = 1
+/* ⚠️ 上限压在 1.0：`y1 > 1` 会让曲线在中段**冲过终点再退回来**
+   （实测 y1 = 1.2 时进度走到 105%），纸会滑过头再弹回来。 */
+
+/** 收尾：默认档仍算 0.391（沿用原来那条式子），但两头要够到 0.28 与 0.95 ——
+    从 0.391 同时够到这两头，上下斜率差四倍，所以只能分段线性。
+    实测每拖 5 格：默认档以下 3px、以上 7~11px（纸宽 520px）。
+    「末尾更慢」是**往右**那个方向，所以有感觉的那半段正好在右半边。 */
+const X2_AT_MIN = 0.28
+const X2_AT_MAX = 0.95
+const X2_DEFAULT = 0.22 + 0.0038 * FLIP_EASE_DEFAULT.end // = 0.391，与上一版一致
+/* ⚠️ x2 **必须大于 x1 = 0.22**：否则曲线在 x 方向不再单调，纸会中途倒退。
+   0.28 是留了 0.06 余量的下限，别再往下调。 */
+
+/** 分段线性：能保住默认档不动，同时让两头各自拉到想要的量程 */
+function knob(v: number, at0: number, at100: number, atDefault: number): number {
+  const d = FLIP_EASE_DEFAULT.end
+  return v <= d
+    ? at0 + (atDefault - at0) * (v / d)
+    : atDefault + (at100 - atDefault) * ((v - d) / (100 - d))
+}
+
 /**
  * 提亮的起跑线：**路程**走到这里才开始长（见 styles.css 的 `flip-sheen-grow`）。
  * 取 2/3 是因为这条曲线是 easeOut 型 —— 到 2/3 路程时纸已经走掉大半，
@@ -60,7 +95,9 @@ const round4 = (v: number): number => Math.round(v * 1e4) / 1e4
 export function flipEase(start: number, end: number): Ease4 {
   const s = clamp(fallback(start, FLIP_EASE_DEFAULT.start), 0, 100)
   const e = clamp(fallback(end, FLIP_EASE_DEFAULT.end), 0, 100)
-  return [X1, round4(0.45 + 0.005 * s), round4(0.22 + 0.0038 * e), Y2]
+  const y1 = Y1_LO + (Y1_HI - Y1_LO) * (s / 100)
+  const x2 = knob(e, X2_AT_MIN, X2_AT_MAX, X2_DEFAULT)
+  return [X1, round4(y1), round4(x2), Y2]
 }
 
 /** 交给 CSS 的那串（注入到 `--flip-ease`） */
@@ -104,7 +141,7 @@ export function flipTimeAt(ease: Ease4, progress: number): number {
 export interface FlipFeel {
   /** 前 10% 的**时间**走掉多少**路程**（0~1）—— 起手快不快 */
   takeoff: number
-  /** 最后 5% 的**路程**用掉多少**时间**（0~1）—— 收尾慢不慢 */
+  /** 走到 70% 的时间时**还剩**多少**路程**（0~1）—— 收尾慢不慢 */
   landing: number
 }
 
@@ -113,11 +150,17 @@ export interface FlipFeel {
  *
  * 为什么不直接把 y1 / x2 显示出来：那两个数只有写过这条曲线的人才看得懂，
  * 用户要判断的是"起步是不是够快、最后是不是够慢"，那就报这两个百分比。
+ *
+ * ⚠️ 收尾这个读数**特意**用"还剩多少路程"，而不是"最后 5% 的路程花了多少时间"。
+ * 后者听起来更贴题，实测却是**反的**：`x2` 越大，曲线越早贴近终点，
+ * 那最后 5% 的路程反而收得更快（x2 = 0.28 时花 45% 时间、x2 = 0.95 时只花 18%）。
+ * 而人眼看到的"末尾慢"是**另一件事** —— 走到七成时间时纸还在动、还没到位。
+ * 两个指标方向相反，报错的那个会让用户按着读数往反方向调。
  */
 export function flipFeel(start: number, end: number): FlipFeel {
   const ease = flipEase(start, end)
   return {
     takeoff: flipProgress(ease, 0.1),
-    landing: 1 - flipTimeAt(ease, 0.95),
+    landing: 1 - flipProgress(ease, 0.7),
   }
 }

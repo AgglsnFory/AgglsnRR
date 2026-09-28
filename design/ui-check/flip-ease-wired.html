@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="graphite">
+<head>
+<meta charset="utf-8" />
+<title>翻页那两个旋钮 —— 值到底有没有落到 CSS 上</title>
+<!-- 引用**真实**样式表：要量的是 src/styles.css 里那几条规则本身 -->
+<link rel="stylesheet" href="../../src/styles.css" />
+<style>
+  body { margin: 0; background: #0d0d0d; color: #cfcfcf; font: 12px/1.5 ui-monospace, monospace }
+  #stage { position: relative; width: 520px; height: 640px; }
+  #paper { position: absolute; inset: 0 }
+  pre { margin: 12px; background: #111; color: #0f0; padding: 10px; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="paper" class="book-frame">
+    <span class="flip" id="flip" data-dir="next" data-phase="0" data-idle="true">
+      <span class="flip-face flip-front" id="front"><span class="flip-page" id="page"></span></span>
+    </span>
+  </div>
+</div>
+<pre id="probe">…</pre>
+
+<script>
+  const trace = (e) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += `\n[错] ${e.message || e.reason || e}\n${(e.error || {}).stack || ''}`
+  }
+  addEventListener('error', trace)
+  addEventListener('unhandledrejection', trace)
+</script>
+
+<script type="module">
+const out = []
+let bad = 0
+const say = (s) => out.push(s)
+const ok = (cond, msg) => { if (!cond) bad++; say(`  ${cond ? '✓' : '✗'} ${msg}`) }
+
+const stage = document.getElementById('stage')
+const flip = document.getElementById('flip')
+const front = document.getElementById('front')
+const cs = (el) => getComputedStyle(el)
+
+/* 与 ReaderView 注入的那一套完全同构：四个数都写在 .reader-stage 上，CSS 只读 */
+function inject(ease, fade, sheenDelay, sheenMs, ms = 340) {
+  stage.style.setProperty('--flip-ms', `${ms}ms`)
+  stage.style.setProperty('--flip-ease', ease)
+  stage.style.setProperty('--flip-fade', `${fade}ms`)
+  stage.style.setProperty('--flip-sheen-delay', `${sheenDelay}ms`)
+  stage.style.setProperty('--flip-sheen-ms', `${sheenMs}ms`)
+}
+const norm = (s) => s.replace(/\s+/g, '')
+
+/* ---- ① 三个不同档：注入什么，元素上就该算出什么 ---- */
+say('① 注入的曲线是否真的落到 .flip 的 transition 上')
+const W = flip.getBoundingClientRect().width
+say(`  （.flip 的宽度 = ${W}px，位移终点的 X 应该正好是 -${W}）`)
+for (const [label, css] of [
+  ['默认档', 'cubic-bezier(0.22, 0.8, 0.391, 1)'],
+  ['起手=0', 'cubic-bezier(0.22, 0.3333, 0.391, 1)'],
+  ['收尾=100', 'cubic-bezier(0.22, 0.8, 0.95, 1)'],
+]) {
+  inject(css, 40, 86, 254)
+  flip.setAttribute('data-phase', '1')
+  const s = cs(flip)
+  const got = norm(s.transitionTimingFunction)
+  ok(got === norm(css), `${label.padEnd(8)} transition-timing-function = ${got}`)
+  ok(s.transitionProperty === 'transform', `${label.padEnd(8)} transition-property = ${s.transitionProperty}`)
+  ok(s.transitionDuration === '0.34s', `${label.padEnd(8)} transition-duration = ${s.transitionDuration}`)
+  // 终点：把 transition 掐掉再读，否则读到的是插值中间值
+  flip.style.transition = 'none'
+  const t = cs(flip).transform
+  flip.style.transition = ''
+  const x = t.startsWith('matrix3d')
+    ? Number(t.slice(9, -1).split(',')[12])
+    : Number(t.slice(7, -1).split(',')[4])
+  ok(Math.abs(x + W) < 0.6, `${label.padEnd(8)} 终点位移 X = ${x.toFixed(1)}（应为 -${W}）`)
+  flip.setAttribute('data-phase', '0')
+}
+
+/* ---- ② 帘子：挂在 data-idle 上，且只有它能决定那 40ms 的透明 ---- */
+say('')
+say('② 帘子（点击那一帧 opacity 0 → 40ms 淡到 1）')
+inject('cubic-bezier(0.22, 0.8, 0.391, 1)', 40, 86, 254)
+flip.setAttribute('data-idle', 'false')
+{
+  const s = cs(front)
+  ok(s.animationName === 'flip-veil-in', `data-idle=false 时 .flip-face 的 animation-name = ${s.animationName}`)
+  ok(s.animationDuration === '0.04s', `时长 = ${s.animationDuration}（来自 --flip-fade）`)
+  ok(s.animationFillMode === 'both', `fill-mode = ${s.animationFillMode}`)
+}
+inject('cubic-bezier(0.22, 0.8, 0.391, 1)', 70, 86, 254)
+ok(cs(front).animationDuration === '0.07s', '改 --flip-fade 后时长跟着变（说明读的是变量，不是写死的）')
+inject('cubic-bezier(0.22, 0.8, 0.391, 1)', 40, 86, 254)
+
+flip.setAttribute('data-idle', 'true')
+ok(cs(front).visibility === 'hidden', 'data-idle=true 时整张面收起来（visibility: hidden）')
+flip.setAttribute('data-idle', 'false')
+ok(cs(front).visibility === 'visible', 'data-idle=false 时又露出来')
+
+/* ---- ③ 提亮：时刻表跟着曲线走 ---- */
+say('')
+say('③ 提亮的时刻表由 --flip-sheen-delay / --flip-sheen-ms 驱动')
+flip.setAttribute('data-phase', '1')
+for (const [d, ms] of [[86, 254], [131, 209], [69, 271]]) {
+  inject('cubic-bezier(0.22, 0.8, 0.391, 1)', 40, d, ms)
+  const s = cs(front)
+  const props = s.animationName.split(',').map((v) => v.trim())
+  ok(props.includes('flip-sheen-grow'),
+    `delay=${d}ms / 时长=${ms}ms → animation-name = ${s.animationName}`)
+  ok(s.animationDelay === `${d / 1000}s`, `  animation-delay = ${s.animationDelay}`)
+  ok(s.animationDuration.includes(`${ms / 1000}s`), `  animation-duration = ${s.animationDuration}`)
+}
+// ⚠️ 把这条"看不见的坑"也记下来：两个规则抢同一个 animation 简写，后者赢
+{
+  const s = cs(front)
+  ok(!s.animationName.includes('flip-veil-in'),
+    `phase=1 时帘子那条被提亮那条顶掉了（animation-name = ${s.animationName}）—— ` +
+    '所以 FLIP_FADE 必须小于 FLIP_COVER，否则帘子会在中途被撤掉、纸会"啪"地变实')
+}
+flip.setAttribute('data-phase', '0')
+
+/* ---- ④ 裁切：这一层的裁切不能再依赖"提升时机" ---- */
+say('')
+say('④ 那层纸的裁切')
+ok(cs(flip).overflow === 'hidden', `overflow = ${cs(flip).overflow}`)
+ok(cs(flip).contain.includes('paint'), `contain = ${cs(flip).contain}`)
+ok(cs(flip).willChange === 'auto', `will-change = ${cs(flip).willChange}（不该再有"翻页那一刻才提升"）`)
+ok(cs(page).overflow === 'hidden', `.flip-page 也自己收着（overflow = ${cs(page).overflow}）`)
+
+say('')
+say(bad === 0 ? '全部通过 ✅' : `有 ${bad} 项失败 ✗`)
+document.getElementById('probe').textContent = out.join('\n')
+document.title = 'done'
+</script>
+</body>
+</html>

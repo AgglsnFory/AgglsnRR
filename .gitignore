@@ -21,3 +21,5 @@ tools/dict-data
 # design/epubcheck.mjs 的输入数据（由 tools/epubcheck_dump.py 从当前书库导出，
 # 是本机书库的快照，不该进版本库）
 design/epubcheck.json
+# 视觉自检样张要调真实模块时，用 esbuild 打出来的单文件 bundle（可重建，不进库）
+design/ui-check/*.bundle.js

@@ -393,7 +393,7 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
             disabled={!prefs.pageAnim}
             note={
               prefs.pageAnim
-                ? `最后 5% 的路程用掉 ${Math.round(feel.landing * 100)}% 的时间`
+                ? `最后三成时间走 ${Math.round(feel.landing * 100)}% 的路程 —— 往右拖 = 末尾更慢`
                 : '「横向滑动」关着，先把它打开'
             }
             onChange={(v) => update({ flipEaseEnd: v })}

@@ -1106,8 +1106,16 @@ html[data-os='mac'] .titlebar {
   bottom: 0;
   z-index: 6;
   pointer-events: none;
-  transform: translateX(0);
-  /* 复印件比纸宽得多（它是整条分栏），必须裁到纸面上 */
+  /* translateZ(0)：**常驻**提升为合成层。
+     早先是翻页那一刻才挂 `will-change` —— 那次提升正好落在点击那一帧，
+     裁切要等一帧才生效，漏出纸右边紧邻的那一列（见 .flip-page 与 pageMirror）。
+     常驻之后点击时**没有任何提升动作**，那条缝就没了。
+     代价可以接受：复印件现在自己只有一页纸那么大，这一层的显存就是一张纸。
+     `contain: paint` 顺手把裁切固定在这一层里，不再随祖先层变。 */
+  transform: translateX(0) translateZ(0);
+  contain: paint;
+  /* 复印件**里面的内容**比纸宽得多（整条分栏，靠 html 上的 translate 挪进来），
+     所以这一层必须裁到纸面上 */
   overflow: hidden;
   /* 滑走那一页的底色 —— 比纸色亮一点点，亮端落在**最后离场的那条边**上。
      为什么要有这一笔：纸的底色与底下那页**完全一样**，平动起来是看不见的，
@@ -1125,16 +1133,20 @@ html[data-os='mac'] .titlebar {
   --flip-sheen: color-mix(in srgb, var(--reader-bg) 90%, #fff);
 }
 
-/* 只在翻页那一刻提升合成层：常驻会把里面的复印件一起推进合成层，白占一份显存 */
-.flip[data-idle='false'] {
-  will-change: transform;
-}
+/* ⚠️ 这里**不要**再挂 `will-change: transform`（2026-09-28 删掉）。
+   它只在翻页那一刻提升合成层，而那一刻正是点击那一帧 —— 提升动作本身会让
+   裁切晚一帧生效，纸右边就漏出紧邻的那一列。改成 .flip 常驻 translateZ(0)
+   （见上面那条注释），点击时不再有任何提升动作。 */
 
 /* 复印件槽位：与纸同框。PageMirror 每次翻页前按它的矩形算出复印件的位置，
-   偏移是**负的**（分栏的滚动量就在里面），所以这里不需要 overflow 之外的任何处理。 */
+   而复印件自己就是这块盒子那么大（整条分栏靠 `<html>` 上的 translate 挪进来），
+   所以这里除了 `overflow` 之外不需要任何处理。 */
 .flip-page {
   position: absolute;
   inset: 0;
+  /* 兜底再裁一层：即使 .flip 那一层的裁切出了意外，也漏不出这块盒子 */
+  overflow: hidden;
+  contain: paint;
 }
 
 .flip-page > iframe {
@@ -1165,7 +1177,7 @@ html[data-os='mac'] .titlebar {
    用的也是同一根曲线推出来的时刻（`--flip-sheen-delay` / `--flip-sheen-ms`），
    所以两个时钟同源、同帧起跑。 */
 .flip[data-phase='1'] {
-  transform: translateX(var(--flip-shift));
+  transform: translateX(var(--flip-shift)) translateZ(0);
   transition: transform var(--flip-ms, 340ms)
     var(--flip-ease, cubic-bezier(0.22, 0.8, 0.391, 1));
 }
@@ -1180,7 +1192,15 @@ html[data-os='mac'] .titlebar {
    第二次点击就没有帘子了（而且只在开应用那一次生效，属于静默失效的坑）。
 
    ⚠️ `both`：动画结束停在 100% —— 后面起滑时纸必须是实的。
-   时长由 ReaderView 注入（`--flip-fade`），要短：它是一段"什么都没动"的时间。 */
+   时长由 ReaderView 注入（`--flip-fade`），要短：它是一段"什么都没动"的时间。
+
+   ⚠️⚠️ **`FLIP_FADE` 必须小于 `FLIP_COVER`，这条是硬的。**
+   同一个元素（`.flip-face.flip-front`）身上有两条规则抢 `animation` 这个**简写**：
+   本条（帘子）与下面 `[data-phase='1'] .flip-front`（提亮）。phase 一变 1，
+   后者就在级联里把前者**整个换掉** —— 帘子的动画会被撤走，opacity 当场回到基值 1。
+   帘子已经走完（40ms < 60ms）时这无所谓；但要是把 `FLIP_COVER` 调到比
+   `FLIP_FADE` 小，纸就会在帘子中途"啪"地变实，闪字按原样回来。
+   ReaderView 里现在是 `FLIP_COVER = FLIP_FADE + 20`，这个 +20 别删。 */
 .flip[data-idle='false'] .flip-face {
   animation: flip-veil-in var(--flip-fade, 40ms) linear both;
 }

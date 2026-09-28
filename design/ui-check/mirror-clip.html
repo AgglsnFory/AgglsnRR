@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PageMirror 一页纸裁切 —— 逐段量位置</title>
+<style>
+  body { margin: 0; background: #888; font: 12px/1.5 monospace; }
+  #stage { position: relative; width: 520px; height: 640px; margin: 12px; background: #fff; }
+  /* 纸：真页那一侧（模拟 .book-frame + .reader-host） */
+  #paper { position: absolute; inset: 0; background: #fff; overflow: hidden; }
+  #readerHost { position: absolute; inset: 0; overflow: hidden; }
+  #src { position: absolute; top: 0; border: 0; left: -1040px; }
+  /* 纸：翻页那一层（模拟 .flip > .flip-front > .flip-page，只有 overflow 在裁） */
+  #flip { position: absolute; inset: 0; overflow: hidden; }
+  #flipPage { position: absolute; inset: 0; }
+  pre { margin: 12px; background: #111; color: #0f0; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="paper"><div id="readerHost"><iframe id="src" scrolling="no"></iframe></div></div>
+  <div id="flip"><span id="flipPage"></span></div>
+</div>
+<pre id="probe">…</pre>
+
+<script>
+  // 页面里任何一步抛错都要落到 probe 上 —— 无头跑的时候没有控制台可看，
+  // 只留一个"…"会让人以为是量测没跑，其实是脚本早退了。
+  const trace = (e) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += `\n[错] ${e.message || e.reason || e.error || e.type || e}\n${(e.error || {}).stack || ''}`
+  }
+  // 模块里抛的错不会冒泡到 window，必须用**捕获**阶段才收得到（资源/脚本错误都这样）
+  addEventListener('error', trace, true)
+  addEventListener('unhandledrejection', trace)
+</script>
+
+<script type="module">
+import { PageMirror } from './pageMirror.bundle.js'
+
+const PAGE_W = 520, PAGE_H = 640, STRIP_W = 3120, SHIFT = -1040 // 一屏 6 列、停在第 3 列
+const out = []
+const say = (s) => { out.push(s); document.getElementById('probe').textContent = out.join('\n') }
+say('① 脚本起来了')
+
+/* ---- 造一份"书"：分栏参数照 foliate 的写法注入行内 !important ----
+   列宽只吃 column-width，实际列数由**容器宽度**决定 —— 这正是要验的那件事：
+   容器缩到一页宽之后，必须靠 pin 把宽度补回去，否则分栏会重折。 */
+const paras = Array.from({ length: 90 }, (_, i) =>
+  `<p>第 ${String(i + 1).padStart(2, '0')} 段 · 这是一行用来占位的正文，` +
+  `重复若干字以撑满一列，让分栏真的折起来。</p>`).join('')
+const bookHtml = `<!doctype html><html><head><style>
+  p { margin: 0 0 12px; }
+</style></head><body>${paras}</body></html>`
+
+const src = document.getElementById('src')
+src.style.width = STRIP_W + 'px'
+src.style.height = PAGE_H + 'px'
+src.srcdoc = bookHtml
+/* ⚠️ 等 iframe 就绪用 `onload` + `setTimeout` 兜底，**不要**用 requestAnimationFrame 轮询：
+   `--virtual-time-budget` 下 rAF 只会跑有限几次，轮询会永远卡住 ——
+   而且"超时检查"本身写在校回调里，连超时都触发不了，probe 上就只剩一个"…"。 */
+await Promise.race([
+  new Promise((r) => (src.onload = r)),
+  new Promise((r) => setTimeout(r, 3000)),
+])
+
+// foliate 那两条行内样式（抄成 !important，与真机一致）
+const sdoc = src.contentDocument
+for (const el of [sdoc.documentElement, sdoc.body]) {
+  el.style.setProperty('height', PAGE_H + 'px', 'important')
+  el.style.setProperty('margin', '0', 'important')
+  el.style.setProperty('padding', '0', 'important')
+  el.style.setProperty('column-width', PAGE_W + 'px', 'important')
+  el.style.setProperty('column-gap', '0px', 'important')
+  el.style.setProperty('column-fill', 'auto', 'important')
+}
+// ⚠️ 这里**不要**等帧。量几何不需要渲染 —— getBoundingClientRect() 自己会强制布局；
+//    而 `--virtual-time-budget` 下 rAF 只跑有限几次，等帧会把整页卡死。
+
+const srcParas = [...sdoc.querySelectorAll('p')]
+const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } }
+const srcBoxes = srcParas.map(box)
+const colCount = (bs) => new Set(bs.map((b) => Math.round(b.x))).size
+say(`源：${src.clientWidth}px 宽的分栏，${colCount(srcBoxes)} 列，段落在 ${srcBoxes[0].x.toFixed(1)} … ${srcBoxes.at(-1).x.toFixed(1)}`)
+say(`源：段落首段 ${JSON.stringify(srcBoxes[0])}`)
+
+/* ---- 走真实代码 ---- */
+const flipPage = document.getElementById('flipPage')
+const mirror = new PageMirror()
+mirror.sync(flipPage, src)
+
+const ifr = flipPage.querySelector('iframe')
+const mdoc = ifr.contentDocument
+const mParas = [...mdoc.querySelectorAll('p')]
+// 复印件里内容是整体 translate 过的，量出来要把它减掉才与源同坐标系
+const md = mdoc.documentElement.style
+const tx = parseFloat((md.transform.match(/translate\(([-\d.]+)px/) || [])[1] || '0')
+const mBoxes = mParas.map((p) => { const b = box(p); return { x: b.x - tx, y: b.y, w: b.w, h: b.h } })
+
+say('')
+say(`复印件 iframe 的盒子：${ifr.style.width} × ${ifr.style.height}（= 一页纸 ${PAGE_W}×${PAGE_H}）`)
+say(`复印件 html 的宽度被钉成：${md.getPropertyValue('width')}`)
+say(`复印件 html 的 transform：${md.transform}`)
+say(`复印件内容实际有多宽（scrollWidth）：${mdoc.documentElement.scrollWidth} —— 远大于自己的盒子，靠 iframe 自带的裁切兜住`)
+
+/* ---- 逐段比：这是本次改动的全部风险点 ---- */
+const n = Math.min(srcBoxes.length, mBoxes.length)
+let maxDx = 0, maxDy = 0, maxDw = 0
+for (let i = 0; i < n; i++) {
+  maxDx = Math.max(maxDx, Math.abs(srcBoxes[i].x - mBoxes[i].x))
+  maxDy = Math.max(maxDy, Math.abs(srcBoxes[i].y - mBoxes[i].y))
+  maxDw = Math.max(maxDw, Math.abs(srcBoxes[i].w - mBoxes[i].w))
+}
+say('')
+say(`逐段对比 ${n} 段：最大横差 ${maxDx.toFixed(3)}px，最大纵差 ${maxDy.toFixed(3)}px，最大列宽差 ${maxDw.toFixed(3)}px`)
+say(`复印件里量到 ${mParas.length} 段、${colCount(mBoxes)} 列`)
+
+/* ---- 最要紧的一条：**两边露出来的段落是不是同一批** ----
+   源的 iframe 被摆在纸左缘 -1040 处，所以它露出来的段落 = iframe 内坐标落在 [1040, 1560) 的那些；
+   复印件的盒子就在原位、内容整体 translate(-1040)，露出来的同样是 [1040, 1560)。
+   两批索引必须一模一样 —— 这才是"复印件显示的是同一页"。 */
+const seen = (bs) => bs.map((b, i) => (b.x >= -SHIFT && b.x < -SHIFT + PAGE_W ? i : -1)).filter((i) => i >= 0)
+const sSeen = seen(srcBoxes), mSeen = seen(mBoxes)
+say('')
+say(`露出来的段落：源 ${sSeen.length} 段（${sSeen[0]}…${sSeen.at(-1)}），复印件 ${mSeen.length} 段（${mSeen[0]}…${mSeen.at(-1)}）`)
+const samePage = sSeen.length === mSeen.length && sSeen.every((v, i) => v === mSeen[i])
+say(samePage ? '  ✓ 同一批段落' : '  ✗ 露出来的段落不一样')
+
+/* ---- 阴性对照：把 pin 钉成**错的**宽度 ----
+   钉成一个不是分栏宽度的值（1500），列宽必然跟着变、段落位置整体漂移。
+   看得见 ⇒ 这套量测是灵敏的，上面那个"0.000px"不是量不到东西。
+   （⚠️ 别拿"直接撤掉 pin"当对照：纸宽正好等于列宽时它是个等值操作，
+     量出来照样是 0，会得出"没有偏差"的假结论。） */
+md.setProperty('width', '1500px', 'important')
+const badBoxes = [...mdoc.querySelectorAll('p')].map((p) => { const b = box(p); return b.x - tx })
+const badDx = Math.max(...badBoxes.map((x, i) => Math.abs(x - srcBoxes[i].x)))
+say('')
+say(`阴性对照（把宽度钉成 1500px）：最大横差 ${badDx.toFixed(1)}px`)
+say(badDx > 100 ? '  ✓ 量测灵敏（钉错宽度立刻漂移）' : '  ✗ 量测不灵敏，上面的结论不可信')
+say(maxDx < 0.05 && maxDy < 0.05 && samePage ? '\n结论：复印件逐段与真页重合、且露的是同一批段落 ✅'
+  : '\n结论：复印件与真页有偏差 ✗')
+
+document.getElementById('probe').textContent = out.join('\n')
+document.title = 'done'
+
+</script>
+</body>
+</html>

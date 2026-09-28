@@ -13,10 +13,15 @@
  *
  * 为什么不重算排版：foliate 把分栏参数全部写成 `<html>`/`<body>` 上的**行内 `!important`**
  * （paginator.js:287-330 —— column-width / column-gap / column-fill / height / padding），
- * 所以只要把这两条行内样式搬过来、再给足宽度，列宽与断行就自动一致。
+ * 所以只要把这两条行内样式搬过来、再把宽度钉回整条分栏的宽度，列宽与断行就自动一致。
  * 位置也不用算：直接抄源 iframe 的 `getBoundingClientRect()` —— 它已经含了
  * foliate 的横向滚动（foliate 的分栏就是 `#container.scrollLeft`），
  * 而 `getBoundingClientRect` 不会被滚动祖先裁掉，正好是要的那个值。
+ *
+ * ⚠️ 复印件**自己只有一页纸那么大**（iframe 的宽高 = host 的盒子），整条分栏靠
+ * `<html>` 上的 translate 挪进来。别改回"把整条分栏的 iframe 摆进去、靠祖先裁"：
+ * 那种做法在 `.flip` 变成合成层那一帧裁切会晚一帧，漏出纸右边紧邻的那一列
+ * （= 下一幅的左页），正是主人报的"点击的侧边闪出半列字"。详见 sync()。
  *
  * ⚠️ 唯一一件**不能只靠抄样式解决**的事：内核模式。
  * iframe 自己那份 `about:blank` 是 **BackCompat（怪异模式）**，而书页是
@@ -26,7 +31,14 @@
  * （主人 2026-09-28 报的"点击的侧边闪一下一点字"）。
  * 模式是**解析时**定的，改不了现成文档 → 照源的 compatMode 重开一次（见 copy）。
  */
-/** 亚像素的位置要原样保留，但别把 -1972.8125000000002px 这种小数尾巴写进样式表 */
+/**
+ * 亚像素的位置要原样保留，但别把 -1972.8125000000002px 这种小数尾巴写进样式表。
+ *
+ * ⚠️ 这里**只能**修小数尾巴，不能用 `Math.round` 取整。
+ * 源的那个偏移本来就是分数（纸张居中之后 left、以及分栏的滚动量都不是整数），
+ * 取整等于让复印件与真页之间凭空多出最多 0.5px 的相对位移。平时看不出来，
+ * 但在页缘上这一点点正好决定「相邻那列会不会漏进来一条」。
+ */
 const fix = (v: number): number => Math.round(v * 1000) / 1000
 
 export class PageMirror {
@@ -56,27 +68,42 @@ export class PageMirror {
     const mirror = this.el
     if (!mirror) return
 
-    // 尺寸先定下来，再灌内容 —— 内容要按最终宽度排一次
-    mirror.style.width = `${source.clientWidth}px`
-    mirror.style.height = `${source.clientHeight}px`
-
     const srcDoc = source.contentDocument
     if (!srcDoc) return
-    if (this.from !== srcDoc || this.stripW !== source.clientWidth) {
-      this.copy(srcDoc, mirror)
-      this.from = srcDoc
-      this.stripW = source.clientWidth
-    }
 
+    // 先把这三个数量出来。它们与布局无关，量完就能定下来。
     const box = host.getBoundingClientRect()
     const r = source.getBoundingClientRect()
-    // ⚠️ **不要** Math.round。
-    // 源的那个偏移本来就是分数（纸张居中之后 left、以及分栏的滚动量都不是整数），
-    // 取整等于让复印件与真页之间凭空多出最多 0.5px 的相对位移。平时看不出来，
-    // 但在页缘上这一点点正好决定「相邻那列会不会漏进来一条」—— 滑走时就是
-    // "边缘闪一下不该有的字"。这边原样交给浏览器，让它与源精确重合。
-    mirror.style.left = `${fix(r.left - box.left)}px`
-    mirror.style.top = `${fix(r.top - box.top)}px`
+    // 分栏被滚走了多少（负）—— 复印件照这个量把整条分栏挪进纸里
+    const x = fix(r.left - box.left)
+    const y = fix(r.top - box.top)
+    const stripW = source.clientWidth
+
+    if (this.from !== srcDoc || this.stripW !== stripW) {
+      this.copy(srcDoc, mirror)
+      this.stripW = stripW
+      this.from = srcDoc
+    }
+
+    /* ★ 复印件**只有一页纸那么大**。
+       早先是把整条分栏（几千 px 宽）的 iframe 摆在纸里、靠祖先 `.flip` 的
+       `overflow: hidden` 裁掉。问题是那一刻 `.flip` 刚要变成合成层
+       （`will-change`），裁切会晚一帧生效 —— 漏出来的正是纸右边**紧邻的那一列**，
+       也就是下一幅的左页，看着就是"点击的侧边闪出半列字"。
+
+       改成 iframe 自己就是一页纸那么大：内容由 iframe **自带的**替换元素裁切兜住，
+       它属于元素自己的绘制范围，不依赖任何祖先层的裁切时机 —— 结构上就漏不出来了。
+       整条分栏靠 html 上的 translate 挪进来（见下），列宽则由钉住的宽度保住。 */
+    mirror.style.width = `${fix(box.width)}px`
+    mirror.style.height = `${fix(box.height)}px`
+    mirror.style.left = '0px'
+    mirror.style.top = '0px'
+
+    // 每页都要重设：这就是"分栏滚到哪儿"，翻一页换一个值。
+    // ⚠️ 这个量**落在纸里面**（是 `translate`，不是 iframe 的 `left`）——
+    // 复印件自己只有一页纸那么大，整条分栏全靠它挪进来。
+    mirror.contentDocument?.documentElement.style.setProperty(
+      'transform', `translate(${x}px, ${y}px)`)
   }
 
   private mount(host: HTMLElement): HTMLIFrameElement {
@@ -131,6 +158,24 @@ export class PageMirror {
     // 这两条行内样式里就是分栏参数本身，缺一不可
     doc.documentElement.style.cssText = srcDoc.documentElement.style.cssText
     doc.body.style.cssText = srcDoc.body.style.cssText
+
+    /* ★ 宽度**钉成源 html 实际在用的宽度**。
+       列宽的算法是「可用宽度 / 列数」（`column-width` 只是下限），所以分栏是按
+       **容器宽度**排的。foliate 的 `columnize()` 只往 html 上写 column-* 与 height，
+       **不写 width**（paginator.js:302-330）—— 那个宽度是 `auto` 解出来的 = iframe 的宽度。
+       而复印件那个 iframe 现在只有一页宽，所以必须把源的这个宽度补回去，
+       否则分栏会当场重折一次，复印件的字就跟真页对不上（实测能错开 900+px）。
+
+       ⚠️ 取的是**源 html 的计算宽度**，不是 `source.clientWidth`。
+       两者在真机上通常相等（auto → iframe 宽度），但一旦源文档自己写了宽度
+       （样张、或某些书的 CSS 里就有），跟着源走才对 —— 照抄"iframe 宽度"
+       会把源自己的宽度压掉，反而把对的排版改错。 */
+    const usedW = srcDoc.defaultView?.getComputedStyle(srcDoc.documentElement).width
+    if (usedW && usedW !== 'auto') {
+      doc.documentElement.style.setProperty('width', usedW, 'important')
+    }
+    // 整条分栏会被 translate 挪进来，超出 html 盒子的部分不要出滚动条
+    doc.documentElement.style.setProperty('overflow', 'hidden', 'important')
 
     for (const node of Array.from(srcDoc.body.childNodes)) {
       doc.body.append(node.cloneNode(true))
