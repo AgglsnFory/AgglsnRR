@@ -1280,7 +1280,7 @@ html[data-os='mac'] .titlebar {
   bottom: 8px;
   transform: translateX(-50%);
   z-index: 16;
-  font-size: 11px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
@@ -1308,7 +1308,10 @@ html[data-os='mac'] .titlebar {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--pg-gap, 0);
-  font-size: 11px;
+  /* 页码要一眼看得见 —— 主人要求比原来的 11px 放大一档。
+     跟 `.reader-hint` 用同一个值：两者是同一块地方的两个分支
+     （给得出页码就用这里的数字，给不出才退回那个百分比）。 */
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
   pointer-events: none;
@@ -1326,11 +1329,12 @@ html[data-os='mac'] .titlebar {
   text-align: center;
 }
 
-/* 沉浸时连页码一起收起，只留底部那条发丝进度线。
-   指引期同样收起 —— 它和底部那行说明会重叠，而且刚进门不需要看页码。 */
-.reader[data-chrome='off'] .reader-hint,
+/* 沉浸态（chrome off）**页码不跟着收起** —— 阅读时要一直看得见，
+   它和标题栏不是一回事（主人的要求）。
+   指引期（tour on）仍然收起：那时底部是一层引导说明的药丸（`.tour-note`，
+   同样居中贴底），与页码是同一块地方、会硬叠在一起；
+   而且它只存在几秒 —— `TOUR_MS` 到点自己退场，翻一页也提前退。 */
 .reader[data-tour='on'] .reader-hint,
-.reader[data-chrome='off'] .page-nos,
 .reader[data-tour='on'] .page-nos {
   opacity: 0;
 }
