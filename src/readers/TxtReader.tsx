@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { FONT_FAMILIES } from '../prefs'
-import type { ReaderProps, TocItem } from './types'
+import type { PagePos, ReaderProps, TocItem } from './types'
 
 interface Chapter {
   title: string
@@ -168,6 +168,12 @@ export default function TxtReader({
   const pageCount = scrolled ? 1 : pages
   const safePage = Math.min(page, pageCount - 1)
 
+  /** 全书字数。TXT 没有页码，页码是拿它折算出来的 —— 见下面进度上报那段 */
+  const bookChars = useMemo(
+    () => chapters?.reduce((n, c) => n + c.text.length, 0) ?? 0,
+    [chapters],
+  )
+
   // ---- 进度上报 ----
   useEffect(() => {
     if (!chapters) return
@@ -175,8 +181,34 @@ export default function TxtReader({
     if (!chapter) return
     const within = scrolled ? 0 : pageCount > 1 ? (safePage + 1) / pageCount : 1
     const percent = (index + within) / chapters.length
-    onProgress(JSON.stringify({ c: index, p: safePage }), Math.min(1, Math.max(0, percent)))
-  }, [chapters, index, safePage, pageCount, scrolled, onProgress])
+
+    /**
+     * 页码：纯文本里没有「页」这回事，只能按当前排版折算一个出来。
+     *
+     * 拿**当前这一章实测的每页字数**去推，而不是塞一个「一页约多少字」的经验值：
+     * 那个值换成 15 号字、或者开了双页对开就不对了，而实测值天然把字号、行距、
+     * 窗口宽度、分栏全算了进去 —— 排版一变，页数本来就该跟着变。
+     *   每页字数 = 本章字数 / 本章实测页数
+     *   总页数   = 全书字数 / 每页字数
+     * 前面各章按同一个「每页字数」折算，所以页码**沿全书单调连续**，
+     * 不会出现「一进新章页码又跳回第 1 页」。
+     *
+     * 滚动模式下不给：那时一章就是一屏，「翻到第几页」不成立。
+     */
+    let pos: PagePos | undefined
+    if (!scrolled && chapter.text.length > 0) {
+      const perPage = chapter.text.length / pageCount
+      const total = Math.max(1, Math.round(bookChars / perPage))
+      const before = chapters.slice(0, index).reduce((n, c) => n + c.text.length, 0)
+      pos = { index: Math.min(total, Math.floor(before / perPage) + safePage + 1), total }
+    }
+
+    onProgress(
+      JSON.stringify({ c: index, p: safePage }),
+      Math.min(1, Math.max(0, percent)),
+      pos,
+    )
+  }, [chapters, index, safePage, pageCount, scrolled, bookChars, onProgress])
 
   const goToChapter = useCallback((i: number, p = 0) => {
     setIndex(i)

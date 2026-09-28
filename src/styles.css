@@ -29,6 +29,36 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* ---------- Windows 的窗口圆角 ----------
+   Windows 那边的窗口是 `decorations: false` 的无边框窗，四角天生是方的。
+   系统级圆角（`DWMWA_WINDOW_CORNER_PREFERENCE`）是 **Windows 11** 才有的能力，
+   Win10 上调了也不生效 —— 所以只能让窗口四角**透明**，自己用 border-radius 切：
+   配 `tauri.conf.json` 里的 `transparent: true`。
+   macOS 什么都不用做（它 `decorations: true`，系统自己裁圆角；再切一次会切出双边缘），
+   平台配置里显式写了 `transparent: false` 把它挡在门外。
+
+   ⚠️ 背景必须画在 `#root` 上，**而且 body 要透明**。
+   根元素的背景有个「传播」规则：html 没有自己的背景时，body 的背景会被提升成
+   整个画布的背景、**body 自己就不画了** —— 那样圆角切的是个没有背景的空盒子，
+   四角照旧是方的。所以这里让 body 交出背景、由 `#root` 接手。
+
+   ⚠️ 最大化时必须回到直角：圆角边贴着屏幕边的话，四角会露出底下的桌面。
+   由 `TitleBar` 往 `<html>` 上写 `data-maximized`（它本来就在监听窗口尺寸）。 */
+html[data-os='windows'],
+html[data-os='windows'] body {
+  background: transparent;
+}
+
+html[data-os='windows'] #root {
+  background: var(--bg);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+html[data-os='windows'][data-maximized='true'] #root {
+  border-radius: 0;
+}
+
 ::selection {
   background: var(--accent-soft);
 }
@@ -1280,13 +1310,16 @@ html[data-os='mac'] .titlebar {
   z-index: 16;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  /* 页码比百分比长（「第 12 / 240 页」），窄窗口下不许它折成两行 ——
+     这行字是居中定位的，一折行就会往上顶到纸上去。 */
+  white-space: nowrap;
   color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
   pointer-events: none;
   transition: opacity 0.26s ease;
 }
 
-/* 沉浸时连进度数字一起收起，只留底部那条发丝进度线。
-   指引期同样收起 —— 它和底部那行说明会重叠，而且刚进门不需要看百分比。 */
+/* 沉浸时连页脚那行字一起收起，只留底部那条发丝进度线。
+   指引期同样收起 —— 它和底部那行说明会重叠，而且刚进门不需要看页码。 */
 .reader[data-chrome='off'] .reader-hint,
 .reader[data-tour='on'] .reader-hint {
   opacity: 0;

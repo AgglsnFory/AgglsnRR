@@ -66,7 +66,13 @@ export default function TitleBar({
     const sync = () => {
       void w
         .isMaximized()
-        .then(setMaximized)
+        .then((m) => {
+          setMaximized(m)
+          // 最大化时窗口四角要切回直角（见 styles.css 的「Windows 的窗口圆角」）。
+          // 顺手挂在这儿，是因为这个监听本来就有 —— 而标题栏**任何界面下都在**
+          // （书库态 surface="chrome"、阅读态 "desk"），不用再起一个。
+          document.documentElement.dataset.maximized = String(m)
+        })
         .catch(() => {})
     }
     sync()

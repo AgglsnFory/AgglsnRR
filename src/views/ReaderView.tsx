@@ -13,6 +13,7 @@ import ComicReader from '../readers/ComicReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
 import type {
+  PagePos,
   ReaderApi,
   ReaderProps,
   SearchHit,
@@ -264,6 +265,11 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const [toc, setToc] = useState<TocItem[]>([])
   const [marks, setMarks] = useState<Bookmark[]>([])
   const [percent, setPercent] = useState(book.percent || 0)
+  /**
+   * 页脚要显示的页码。undefined = 这个引擎（或当前模式）给不出来，退回百分比。
+   * **不进数据库** —— 可重排书的页码随字号和窗口变，存下来没有意义（见 PagePos）。
+   */
+  const [pagePos, setPagePos] = useState<PagePos | undefined>()
   const [drawer, setDrawer] = useState<Drawer>(null)
   /**
    * 搜索框里正在打的字。
@@ -535,9 +541,10 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   useEffect(() => flush, [flush])
 
   const handleProgress = useCallback(
-    (locator: string, pct: number) => {
+    (locator: string, pct: number, pos?: PagePos) => {
       latest.current = { locator, percent: pct }
       setPercent(pct)
+      setPagePos(pos)
       if (saveTimer.current) window.clearTimeout(saveTimer.current)
       saveTimer.current = window.setTimeout(() => {
         saveTimer.current = null
@@ -546,6 +553,19 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
     },
     [book.id],
   )
+
+  /**
+   * 页脚中间那行字：优先页码，给不出页码才退回百分比。
+   *
+   * 滚动模式下「翻到第几页」本来就不成立，可重排的书在排版完成前也算不出来
+   * （两个都见 types.ts 的 PagePos）。`total` 为 0 表示引擎只报得出当前位置、
+   * 报不出总数 —— 那时只写「第 X 页」，不编一个总数出来。
+   */
+  const footLabel = pagePos
+    ? pagePos.total > 1
+      ? `第 ${pagePos.index} / ${pagePos.total} 页`
+      : `第 ${pagePos.index} 页`
+    : `${Math.round(percent * 100)}%`
 
   const handleToc = useCallback((items: TocItem[]) => setToc(items), [])
 
@@ -2191,7 +2211,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       <div className="reader-foot">
         <i style={{ width: `${Math.round(percent * 100)}%` }} />
       </div>
-      <div className="reader-hint">{`${Math.round(percent * 100)}%`}</div>
+      <div className="reader-hint">{footLabel}</div>
     </div>
   )
 }

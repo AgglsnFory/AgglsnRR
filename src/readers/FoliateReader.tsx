@@ -5,6 +5,7 @@ import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
 import { searchBookText } from './foliateSearch'
 import type {
+  PagePos,
   PaintItem,
   ReaderProps,
   SearchHit,
@@ -31,6 +32,44 @@ const MIME: Record<string, string> = {
   prc: 'application/x-mobipocket-ebook',
   fb2: 'application/x-fictionbook+xml',
   cbz: 'application/vnd.comicbook+zip',
+}
+
+/**
+ * 估算可重排书的页码。
+ *
+ * 这类书**没有页码** —— 同一本书在 14 号和 18 号字下页数本来就不同，所以这里给的是
+ * 「当前这套排版下这一屏算第几页 / 一共多少屏」，跟 Apple Books 的口径一致。
+ *
+ * 只用三个数，全是 foliate 自己维护的：
+ *   · `renderer.pages` / `renderer.page` —— 当前这一节分出来多少屏、现在在第几屏
+ *     （`<foliate-paginator>` 暴露的 getter，paginator.js:805。注意不是它内部那个
+ *     私有的 `class View`，那个拿不到）
+ *   · `book.sections[i].size` —— 每节的字节数，跟 foliate 内部算章节进度用的是同一份
+ * 于是「一屏多少字节」= 本节字节 / 本节屏数，再除全书字节就是总屏数。
+ *
+ * ⚠️ 节与节之间密度不会完全一样（插图多的一节屏数偏多），所以总数是**估算**。
+ * 但它按字节比例把各节的屏数摊开，不会出现「读到 90% 页码才走一半」那种断裂。
+ * ⚠️ 三个数里任何一个拿不到（滚动模式、还没排完版、`linear="no"` 的节）就返回
+ * undefined —— 页脚会退回显示百分比，而不是显示一个编出来的页码。
+ */
+function pagePos(view: any, detail: any): PagePos | undefined {
+  const { renderer, book } = view ?? {}
+  const screens = renderer?.pages
+  const screen = renderer?.page
+  if (!book?.sections?.length) return undefined
+  if (!Number.isFinite(screens) || screens < 1) return undefined
+  if (!Number.isFinite(screen) || screen < 0) return undefined
+
+  // 过滤口径跟 foliate 的 SectionProgress 保持一致：不分页的节不参与折算
+  const sizes = book.sections.map((s: any) => (s?.linear !== 'no' && s?.size > 0 ? s.size : 0))
+  const here = detail?.section?.current ?? 0
+  const size = sizes[here] ?? 0
+  const whole = sizes.reduce((a: number, b: number) => a + b, 0)
+  if (!size || !whole) return undefined
+
+  const total = Math.max(1, Math.round((screens * whole) / size))
+  const before = sizes.slice(0, here).reduce((a: number, b: number) => a + b, 0)
+  return { index: Math.min(total, Math.floor((before / size) * screens) + screen + 1), total }
 }
 
 function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
@@ -385,7 +424,11 @@ export default function FoliateReader({
             chapter: detail.tocItem?.label ?? null,
             percent: Number(detail.fraction) || 0,
           }
-          cbRef.current.onProgress(cfiOf(detail), Number(detail.fraction) || 0)
+          cbRef.current.onProgress(
+            cfiOf(detail),
+            Number(detail.fraction) || 0,
+            pagePos(view, detail),
+          )
         })
 
         // 高亮怎么画由我们定 —— foliate 只提供一个 draw(func) 的口子，

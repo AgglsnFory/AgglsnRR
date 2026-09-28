@@ -155,7 +155,11 @@ export default function ComicReader({
   // ---- 进度上报 ----
   useEffect(() => {
     if (!total) return
-    cbRef.current.onProgress(String(page), Math.min(1, page / total))
+    // 漫画也是固定版式：一页就是一张图，页码就是图片序号
+    cbRef.current.onProgress(String(page), Math.min(1, page / total), {
+      index: page,
+      total,
+    })
   }, [page, total])
 
   /** 双页时每一幅的起始页（跟 PDF 一致：永远是奇数页起） */

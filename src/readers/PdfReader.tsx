@@ -171,7 +171,11 @@ export default function PdfReader({
   // ---- 进度上报 ----
   useEffect(() => {
     if (!numPages) return
-    cbRef.current.onProgress(String(page), Math.min(1, page / numPages))
+    // PDF 是固定版式，页码就是文件里那个页码，不用估也不用折算
+    cbRef.current.onProgress(String(page), Math.min(1, page / numPages), {
+      index: page,
+      total: numPages,
+    })
   }, [page, numPages])
 
   // ---- 翻页 / 跳转 API ----

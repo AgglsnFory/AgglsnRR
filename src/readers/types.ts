@@ -8,6 +8,24 @@ export interface TocItem {
   level: number
 }
 
+/**
+ * 页脚要显示的页码。
+ *
+ * `total` 为 **0 = 这个引擎（或当前这套排版）算不出总页数**，界面据此只显示
+ * 「第 X 页」，而不是编一个总数出来。
+ *
+ * ⚠️ 可重排格式（EPUB / TXT）**没有固定页码** —— 同一本书在字号 14 和字号 18 下
+ * 页数本来就不同。这两个引擎给的是「按当前排版折算的第几屏 / 共多少屏」，
+ * 跟 Apple Books 的口径一致：换字号、拉窗口、切到滚动模式之后它都会变。
+ * 这是电子书的固有性质，不是 bug，所以页脚不会拿它当「书的属性」存起来。
+ */
+export interface PagePos {
+  /** 当前这一屏是第几页（1 起） */
+  index: number
+  /** 全书共多少页；0 = 算不出来 */
+  total: number
+}
+
 export interface ReaderApi {
   next: () => void
   prev: () => void
@@ -149,7 +167,14 @@ export interface ReaderProps {
   /** 由 bookFrame 算出的书页几何，三个引擎共用同一份 */
   frame: BookFrame
   initialLocator: string | null
-  onProgress: (locator: string, percent: number) => void
+  /**
+   * 报到哪儿了。
+   *
+   * `pos` 是**页脚要显示的页码**，可给可不给：滚动模式下「翻到第几页」本来
+   * 就不成立、固定版式的书在排版完成前也算不出来 —— 那时不传，页脚退回百分比。
+   * 进度本身（locator + percent）与它无关，照常上报。
+   */
+  onProgress: (locator: string, percent: number, pos?: PagePos) => void
   onReady: (api: ReaderApi) => void
   onToc: (toc: TocItem[]) => void
   /**
