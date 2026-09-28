@@ -2604,6 +2604,12 @@ html[data-os='mac'] .titlebar {
   text-align: left;
 }
 
+/* 双页对开在滚动模式下是**禁用**而不是隐藏的 —— 得有肉眼可见的弱化，
+   否则「点了没反应」和「坏了」在界面上长得一样 */
+.switch:disabled {
+  opacity: 0.5;
+}
+
 .switch em {
   margin-left: auto;
   font-style: normal;

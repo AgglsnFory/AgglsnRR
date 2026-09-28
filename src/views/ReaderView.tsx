@@ -236,29 +236,6 @@ const IconSearch = ({ size = 14 }: { size?: number }) => (
   </svg>
 )
 
-const IconSpread = ({ on }: { on: boolean }) => (
-  <svg
-    viewBox="0 0 16 16"
-    width="14"
-    height="14"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.35"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    {on ? (
-      <>
-        <path d="M8 3.4v9.2" />
-        <rect x="1.8" y="3.4" width="5.4" height="9.2" rx="1" />
-        <rect x="8.8" y="3.4" width="5.4" height="9.2" rx="1" />
-      </>
-    ) : (
-      <rect x="4.3" y="2.8" width="7.4" height="10.4" rx="1.1" />
-    )}
-  </svg>
-)
-
 export default function ReaderView({ book, onClose, onNotify }: Props) {
   const { prefs, update } = usePrefs()
   const [nav, setNav] = useState<ReaderApi | null>(null)
@@ -1508,39 +1485,6 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
               onClick={() => setDrawer(drawer === 'settings' ? null : 'settings')}
             >
               排版
-            </button>
-            {/* ---- 第三组：翻页形态（只有这一件）----
-                「双页」原先和「我的排版 / 朗读」挤在第一组，现在单独放到最右。
-                整个顶栏的右半边从「改变这本书本身」→「打开某个面板」
-                →「怎么看这一页」排下来，越靠右越是**当下这一屏**的事。 */}
-            <span className="tb-sep" aria-hidden />
-            {/* 页脚那行字（页码 / 百分比）的开关。跟「双页」同组 ——
-                这一组全是「当下这一屏怎么看」，不改变书本身的任何东西。
-                关掉时**整行一起收**：页码与百分比是同一块地方的两个分支，
-                只关一个等于关不掉（数字没了、位置还在）。 */}
-            <button
-              className="tb-btn"
-              data-on={prefs.pageNum}
-              title={prefs.pageNum ? '隐藏页码' : '显示页码'}
-              onClick={() => update({ pageNum: !prefs.pageNum })}
-            >
-              页码
-            </button>
-            <button
-              className="tb-btn"
-              data-on={prefs.readerMode === 'paginated' && prefs.spread}
-              disabled={prefs.readerMode !== 'paginated'}
-              title={
-                prefs.readerMode !== 'paginated'
-                  ? '滚动模式下没有对开'
-                  : prefs.spread
-                    ? '切到单页'
-                    : '切到双页对开'
-              }
-              onClick={() => update({ spread: !prefs.spread })}
-            >
-              <IconSpread on={prefs.readerMode === 'paginated' && prefs.spread} />
-              {prefs.spread ? '双页' : '单页'}
             </button>
           </>
         }

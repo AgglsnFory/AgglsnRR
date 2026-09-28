@@ -293,6 +293,39 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
             连续滚动
           </button>
         </div>
+
+        {/* 下面两个开关原先摆在阅读态顶栏最右那一组，主人要求收进这里 ——
+            它们和「阅读方式」本来就是同一件事的几个面：一屏放几页、页脚显不显示
+            页码。收到面板里还顺带解决了「沉浸态顶栏一收起就点不到」的问题。
+
+            双页在滚动模式下**留着不藏、只禁用**：藏起来的话，滚动模式的用户
+            打开面板会以为这个功能不存在；禁用 + 写明原因才说得清。 */}
+        <button
+          className="switch"
+          data-on={prefs.readerMode === 'paginated' && prefs.spread}
+          disabled={prefs.readerMode !== 'paginated'}
+          onClick={() => update({ spread: !prefs.spread })}
+        >
+          <span className="switch-dot" aria-hidden />
+          双页对开
+          <em>
+            {prefs.readerMode !== 'paginated'
+              ? '滚动模式下没有对开'
+              : prefs.spread
+                ? '左右两页'
+                : '一次一页'}
+          </em>
+        </button>
+
+        <button
+          className="switch"
+          data-on={prefs.pageNum}
+          onClick={() => update({ pageNum: !prefs.pageNum })}
+        >
+          <span className="switch-dot" aria-hidden />
+          页码
+          <em>{prefs.pageNum ? '显示' : '已隐藏'}</em>
+        </button>
       </div>
 
       {prefs.readerMode === 'paginated' && (
