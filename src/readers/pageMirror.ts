@@ -17,7 +17,18 @@
  * 位置也不用算：直接抄源 iframe 的 `getBoundingClientRect()` —— 它已经含了
  * foliate 的横向滚动（foliate 的分栏就是 `#container.scrollLeft`），
  * 而 `getBoundingClientRect` 不会被滚动祖先裁掉，正好是要的那个值。
+ *
+ * ⚠️ 唯一一件**不能只靠抄样式解决**的事：内核模式。
+ * iframe 自己那份 `about:blank` 是 **BackCompat（怪异模式）**，而书页是
+ * CSS1Compat（标准模式）—— 一个 doctype 之差，行盒与分栏断点就会变。
+ * 实测同一份 400 段正文：标准模式首列塞 13 段，怪异模式塞 14 段，于是
+ * 复印件**整条分栏与真页错开一段**，滑走时页缘冒出来的就是"不该有的那一行"
+ * （主人 2026-09-28 报的"点击的侧边闪一下一点字"）。
+ * 模式是**解析时**定的，改不了现成文档 → 照源的 compatMode 重开一次（见 copy）。
  */
+/** 亚像素的位置要原样保留，但别把 -1972.8125000000002px 这种小数尾巴写进样式表 */
+const fix = (v: number): number => Math.round(v * 1000) / 1000
+
 export class PageMirror {
   private el: HTMLIFrameElement | null = null
   /** 复印时源文档的身份：换章会换 document，靠它判断要不要重印 */
@@ -59,8 +70,13 @@ export class PageMirror {
 
     const box = host.getBoundingClientRect()
     const r = source.getBoundingClientRect()
-    mirror.style.left = `${Math.round(r.left - box.left)}px`
-    mirror.style.top = `${Math.round(r.top - box.top)}px`
+    // ⚠️ **不要** Math.round。
+    // 源的那个偏移本来就是分数（纸张居中之后 left、以及分栏的滚动量都不是整数），
+    // 取整等于让复印件与真页之间凭空多出最多 0.5px 的相对位移。平时看不出来，
+    // 但在页缘上这一点点正好决定「相邻那列会不会漏进来一条」—— 滑走时就是
+    // "边缘闪一下不该有的字"。这边原样交给浏览器，让它与源精确重合。
+    mirror.style.left = `${fix(r.left - box.left)}px`
+    mirror.style.top = `${fix(r.top - box.top)}px`
   }
 
   private mount(host: HTMLElement): HTMLIFrameElement {
@@ -77,8 +93,26 @@ export class PageMirror {
   }
 
   private copy(srcDoc: Document, mirror: HTMLIFrameElement): void {
-    const doc = mirror.contentDocument
+    let doc = mirror.contentDocument
     if (!doc) return
+
+    /* ---- 先把内核模式对齐 ----
+       iframe 自己那份 `about:blank` 落在 **BackCompat（怪异模式）**，书页通常是
+       CSS1Compat（标准模式）。模式不是装饰：它决定行盒与**分栏断点**。
+       实测同一份 400 段正文、同一套分栏参数，标准模式首列 13 段、怪异模式 14 段，
+       往后整条分栏就错开一段 —— 复印件与真页对不上，滑走时页缘冒出的正是
+       "不该有的那一行"。抄样式抄不出这个，模式是**解析时**定的，只能重开一次文档。
+       ⚠️ 顺带确认过：sandbox 里**没给脚本权限**（书里的 <script> 依然一句都不执行），
+       而 document.open/write 仍然放行 —— 它要的不是脚本权限，是"能改这个文档"。 */
+    if (doc.compatMode !== srcDoc.compatMode) {
+      doc.open()
+      doc.write(srcDoc.compatMode === 'CSS1Compat'
+        ? '<!doctype html><html><head></head><body></body></html>'
+        : '<html><head></head><body></body></html>')
+      doc.close()
+      // 重开之后文档对象一般还是同一个，但不赌这个 —— 拿不到就退回手上这份
+      doc = mirror.contentDocument ?? doc
+    }
 
     doc.head.innerHTML = ''
     doc.body.innerHTML = ''

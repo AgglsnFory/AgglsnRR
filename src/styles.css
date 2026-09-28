@@ -1109,6 +1109,21 @@ html[data-os='mac'] .titlebar {
   transform: translateX(0);
   /* 复印件比纸宽得多（它是整条分栏），必须裁到纸面上 */
   overflow: hidden;
+  /* 滑走那一页的底色 —— 比纸色亮一点点，亮度朝**滑出的方向**递增。
+     为什么要有这一笔：纸的底色与底下那页**完全一样**，平动起来是看不见的，
+     眼睛只看到"旧字往一边走、新字从另一边冒出来"，那一下就像闪了一下。
+     给滑走的那张纸一点自己的亮度，边界就出来了，整页（连背景）在滑这件事才看得见。
+
+     ⚠️ 这里是**起手档**：`--flip-sheen` 就是纸色本身 = 渐变两端的颜色一样 = 看不见。
+     真提亮的那一档在下面 `[data-phase='1']` —— 非这样不可：
+     phase 0 那两帧纸还**停在原地**（rAF×2 之后才起滑），
+     如果那两帧已经带上渐变，点击的瞬间整张纸会先比真页亮一截、而且没动，
+     那就成了另一次"闪"。让它跟起滑同帧出现，动作才连贯。
+
+     走 color-mix 从纸色提亮、不写死 hex：五套主题各自成立。
+     ⚠️ 纸色越接近纯白余量越小；`#ffffff` 那种纸上提亮量正好是 0 ——
+     数学上就浅不了了，不是这条写坏了。 */
+  --flip-sheen: var(--reader-bg);
 }
 
 /* 只在翻页那一刻提升合成层：常驻会把里面的复印件一起推进合成层，白占一份显存 */
@@ -1142,8 +1157,12 @@ html[data-os='mac'] .titlebar {
 
 /* 一段滑完。曲线收在 **0 斜率**（easeOut）—— 起手利落，越接近到位越慢，
    最后那截"慢慢滑进去"就是这次要的手感。
-   时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。 */
+   时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。
+
+   提亮也挂在这一档：与 transform 同一次样式重算落地，
+   所以"纸开始动"和"纸亮起来"是同一帧，中间不会多出一帧亮着不动的纸。 */
 .flip[data-phase='1'] {
+  --flip-sheen: color-mix(in srgb, var(--reader-bg) 90%, #fff);
   transform: translateX(var(--flip-shift));
   transition: transform var(--flip-ms, 340ms) cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -1155,11 +1174,21 @@ html[data-os='mac'] .titlebar {
 
 /* 滑走的这一层**必须完全不透明** —— 它挡着的正是"要翻走的那一页"，
    一透就把底下的新页泄出来，滑动就变成"内容闪一下换掉"。
-   正面就是一块纸色，不留装饰：平动没有折缝、也没有"纸被自己角度挡光"，
-   原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。 */
+   正面是一块纸色（见 `--flip-sheen`）：平动没有折缝、也没有"纸被自己角度挡光"，
+   原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。
+
+   底色是**一条横贯的渐变**而不是纯色：靠**滑出的那一侧**亮一点点。
+   方向按 data-dir 分两条 —— next 整幅向左退场，所以左边最亮；
+   prev 镜像过来。gradient 的 100% 端就是"那边"，别写反。 */
 .flip-front {
   visibility: visible;
-  background: var(--reader-bg);
+  /* 兜底色：color-mix 认不出来时（老内核）就是这个纯色，等于回到没有渐变之前 */
+  background-color: var(--reader-bg);
+  background-image: linear-gradient(to left, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+}
+
+.flip[data-dir='prev'] .flip-front {
+  background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--flip-sheen) 100%);
 }
 
 /* 静止：整张纸收起来。纸是常驻挂载的（复印件的容器必须稳定，见 ReaderView），

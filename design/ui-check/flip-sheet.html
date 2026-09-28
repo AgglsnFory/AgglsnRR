@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="graphite">
+<head>
+<meta charset="utf-8" />
+<title>翻页那张纸：复印件对齐量测 + 滑走底色样张</title>
+<!-- 引用**真实**样式表：渐变那条规则就在 src/styles.css 里，这里量的是它本身 -->
+<link rel="stylesheet" href="../../src/styles.css" />
+<style>
+  /* ============ 仅样张用，不参与 App 构建 ============ */
+  body { margin: 0; background: #0d0d0d; color: #cfcfcf; font: 12px/1.5 ui-monospace, Menlo, monospace }
+  .cap { position: absolute; color: #7fd7c4 }
+
+  /* —— 量测台 ——
+     纸张故意给**分数宽度**（1001.5）并放在**分数坐标**（459.25）上：
+     真机上纸张宽度出自 bookFrame（版面档位 × 窗口宽，本来就是分数），
+     居中之后 left 也是分数 —— 那两个分数正是 Math.round 那处的误差来源。 */
+  #paper {
+    position: absolute; left: 459.25px; top: 74.5px;
+    width: 1001.5px; height: 640px;
+    background: var(--reader-bg); overflow: hidden;
+  }
+  #src { position: absolute; top: 0; left: 0; border: 0; display: block }
+
+  /* —— 观感台 —— */
+  .pane { position: absolute; width: 420px; height: 300px }
+  .fake-paper { position: absolute; inset: 0; background: var(--reader-bg); overflow: hidden }
+  .fake-page {
+    position: absolute; inset: 0; padding: 22px 24px; box-sizing: border-box;
+    font: 13px/1.75 'Microsoft YaHei', system-ui, sans-serif;
+    color: var(--reader-fg); overflow: hidden;
+  }
+  .fake-page p { margin: 0 0 0.75em; text-indent: 2em }
+  /* 观感台上把那张纸直接摆到「滑出 35%」：真机上这一段由 transition 跑出来，
+     这里给终值，好看的是一路的样子而不是某一帧的巧合。 */
+  .pane .flip { transform: translateX(-35%) }
+  /* 对照 1：把渐变摘掉 = 加这一笔之前的样子 */
+  .pane[data-variant='old'] .flip-front { background-image: none }
+  /* 对照 2：亮边压在「新页露出来」的那条接缝上（备选，不进 App） */
+  .pane[data-variant='seam'] .flip-front {
+    background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--reader-bg) 62%, var(--flip-sheen) 100%);
+  }
+
+  #probe { position: absolute; left: 40px; top: 1112px; color: #9fd; font-size: 11px; white-space: pre }
+</style>
+</head>
+<body>
+  <div class="cap" style="left:40px;top:50px">
+    量测台 · 纸张 1001.5×640（分数宽）放在 x=459.25（分数坐标）· 源正文摆在第 2 幅（左侧 1972.815px 处）—— 下面报的是**复印件与真页的偏差**
+  </div>
+
+  <div id="paper">
+    <div class="reader-host">
+      <iframe id="src" aria-hidden="true"></iframe>
+    </div>
+    <!-- 翻页那张纸：t=0 的状态（data-phase=0 → translateX(0)，整张罩住纸面） -->
+    <span class="flip" data-dir="next" data-phase="0" data-idle="false" aria-hidden>
+      <span class="flip-face flip-front"><span class="flip-page" id="host"></span></span>
+    </span>
+  </div>
+
+  <div class="cap" style="left:40px;top:762px">
+    观感台 · graphite · 同一滑出进度（35%）　左：现状（纯纸色，看不出有纸在动）　中：亮边朝**滑出方向**（本次改的）　右：亮边压在**新页露出的接缝**上（备选）
+  </div>
+  <div class="pane" data-variant="old"   style="left:40px;top:790px">
+    <div class="fake-paper">
+      <div class="fake-page" data-who="new"></div>
+      <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
+        <span class="flip-face flip-front"><span class="fake-page" data-who="old"></span></span>
+      </span>
+    </div>
+  </div>
+  <div class="pane" data-variant="slide" style="left:500px;top:790px">
+    <div class="fake-paper">
+      <div class="fake-page" data-who="new"></div>
+      <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
+        <span class="flip-face flip-front"><span class="fake-page" data-who="old"></span></span>
+      </span>
+    </div>
+  </div>
+  <div class="pane" data-variant="seam"  style="left:960px;top:790px">
+    <div class="fake-paper">
+      <div class="fake-page" data-who="new"></div>
+      <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
+        <span class="flip-face flip-front"><span class="fake-page" data-who="old"></span></span>
+      </span>
+    </div>
+  </div>
+
+<pre id="probe"></pre>
+
+<!-- 真代码：PageMirror 由 esbuild 打成 IIFE（.build-check/pageMirror.iife.js，git 忽略）。
+     为什么不用 ES module：file:// 下模块脚本会被 CORS 挡掉（origin 是 null），
+     样张就得挂个 http server 才跑得起来 —— 普通脚本没这个问题。 -->
+<script src="../../.build-check/pageMirror.iife.js"></script>
+<script>
+const { PageMirror } = PageMirrorMod
+
+/* 两个只在截图对比时用的开关（量测台本身不受影响）：
+     ?theme=light  换浅色主题 —— 纸白、字深，像素探针的「墨迹」才有意义
+     ?sheet=off    把那张滑走的纸收起来 —— 这时纸面上是**真页**，用来当对照 */
+const Q = new URLSearchParams(location.search)
+if (Q.get('theme')) document.documentElement.dataset.theme = Q.get('theme')
+
+/* =========================== 一、复印件对齐量测 =========================== */
+const PAPER_W = 1001.5, PAPER_H = 640, GAP = 60.37, PAGE_INDEX = 2
+
+const paper = document.getElementById('paper')
+const host = document.getElementById('host')
+const src = document.getElementById('src')
+
+// 造一页「书」：正文 + 内联样式，照抄 foliate 的 columnize() / expand()
+const BASE = '檐角的水声一整夜没停。他翻过一页，又翻过一页，把那些看不出年代的字句一行行读下去，直到窗纸泛出灰白。'
+const paras = []
+for (let i = 1; i <= 400; i++) paras.push('【' + String(i).padStart(4, '0') + '】' + BASE)
+
+const d = src.contentDocument
+d.open()
+d.write('<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head><body>'
+  + paras.map((t) => '<p>' + t + '</p>').join('') + '</body></html>')
+d.close()
+
+const css = getComputedStyle(document.documentElement)
+const INK = css.getPropertyValue('--reader-fg').trim() || '#c8d9da'
+const rs = d.documentElement.style
+rs.boxSizing = 'border-box'
+rs.width = PAPER_W + 'px'
+rs.columnWidth = Math.trunc(PAPER_W - GAP) + 'px'
+rs.columnGap = GAP + 'px'
+rs.columnFill = 'auto'
+rs.height = PAPER_H + 'px'
+rs.padding = '0 ' + (GAP / 2) + 'px'
+rs.overflow = 'hidden'
+const bs = d.body.style
+bs.maxWidth = 'none'; bs.maxHeight = 'none'; bs.margin = '0'
+bs.color = INK
+bs.font = "17px/1.7 'Microsoft YaHei', system-ui, sans-serif"
+
+// 源 iframe 宽度 = 整条分栏（foliate 的 expandedSize），靠负 left 模拟「容器已滚到第 p 幅」
+src.style.width = '30000px'
+src.style.height = PAPER_H + 'px'
+src.style.left = (GAP / 2 - PAGE_INDEX * PAPER_W) + 'px'
+
+// 真代码：复印当前这一幅
+new PageMirror().sync(host, src)
+
+const pr = paper.getBoundingClientRect()
+const sr = src.getBoundingClientRect()
+const m = host.querySelector('.page-mirror')
+const md = m?.contentDocument
+const mirPs = [...(md?.querySelectorAll('p') ?? [])]
+const srcPs = [...d.querySelectorAll('p')]
+
+/** 把 iframe 内部元素的坐标换算到**纸张的坐标系**里（元素 rect 是各自 iframe 视口的坐标，
+    两边是两套坐标系，直接相减是错的）。 */
+const dx = (el, frame, paperRect) => el.getBoundingClientRect().left + frame.getBoundingClientRect().left - paperRect.left
+
+/* 可见判定用**与纸面有交集**，不是「左边界落在纸宽之内」——
+   段落宽 941，左边界落在纸左缘之外一点点的那些其实已经出去了，
+   上一版就是这么把 28 个"可见段落"里混进了纸外那一列。 */
+let vis = 0, worstAbs = 0, worst = 0, worstTxt = '', minX = Infinity
+for (const el of srcPs) {
+  const r = el.getBoundingClientRect()
+  const x1 = r.left + sr.left - pr.left
+  const x2 = r.right + sr.left - pr.left
+  if (x2 <= 0 || x1 >= PAPER_W) continue
+  vis++
+  if (x1 < minX) minX = x1
+}
+for (let i = 0; i < Math.min(srcPs.length, mirPs.length); i++) {
+  const a = dx(srcPs[i], src, pr)
+  const b = dx(mirPs[i], m, pr)
+  const delta = b - a
+  if (Math.abs(delta) > worstAbs) { worstAbs = Math.abs(delta); worst = delta; worstTxt = srcPs[i].textContent.slice(0, 6) }
+}
+
+/** iframe 元素自身的盒模型：要分清「我设了 30000px」和「真排出来是 30000px」 */
+const frameBox = (el, label) => {
+  if (!el) return label + ' 不存在'
+  const cs = getComputedStyle(el)
+  return `${label} rectW=${el.getBoundingClientRect().width.toFixed(3)} offsetW=${el.offsetWidth}`
+    + ` clientW=${el.clientWidth} inline=${el.style.width || '-'}`
+    + ` css{w:${cs.width} maxW:${cs.maxWidth} minW:${cs.minWidth} box:${cs.boxSizing} pos:${cs.position}}`
+}
+
+const shapeOf = (doc, label) => {
+  const s = getComputedStyle(doc.documentElement)
+  const h = doc.documentElement, b = doc.body
+  const v = doc.defaultView
+  const p0 = doc.querySelector('p')
+  const p0r = p0?.getBoundingClientRect()
+  return `${label} compat=${doc.compatMode} innerW=${v.innerWidth} html{rectW=${h.getBoundingClientRect().width.toFixed(3)} offsetW=${h.offsetWidth}`
+    + ` clientW=${h.clientWidth} scrollW=${h.scrollWidth} cssW=${s.width}}`
+    + ` body{rectW=${b.getBoundingClientRect().width.toFixed(3)} offsetW=${b.offsetWidth} clientW=${b.clientWidth}`
+    + ` scrollW=${b.scrollWidth} scrollH=${b.scrollHeight} h=${b.getBoundingClientRect().height.toFixed(1)}}`
+    + ` p0{rectW=${p0r ? p0r.width.toFixed(3) : '-'} rectH=${p0r ? p0r.height.toFixed(3) : '-'}`
+    + ` offsetW=${p0 ? p0.offsetWidth : '-'} offsetH=${p0 ? p0.offsetHeight : '-'}}`
+}
+
+/** 段落结构表：x 是 iframe 视口坐标（同一列的段落 x 相同，换列 x 变） */
+const tableOf = (doc) => {
+  const ps = [...doc.querySelectorAll('p')]
+  const rows = []
+  for (const i of [0, 1, 25, 26, 27, 28, 40, 53, 54, 80]) {
+    const el = ps[i]
+    if (!el) break
+    const r = el.getBoundingClientRect()
+    rows.push(i + ':x=' + (r.left + doc.defaultView.frameElement.getBoundingClientRect().left - pr.left).toFixed(1))
+  }
+  const cols = new Map()
+  for (const el of ps) {
+    const k = Math.round(el.getBoundingClientRect().left)
+    cols.set(k, (cols.get(k) ?? 0) + 1)
+  }
+  return rows.join(' ') + '  ||每列段数=' + [...cols.entries()].sort((a, b) => a[0] - b[0]).map(([k, n]) => k + '×' + n).join(' ')
+}
+
+const out = [
+  'PROBE|paper=' + pr.width + 'x' + pr.height + ' left=' + pr.left,
+  'PROBE|' + frameBox(src, 'srciframe'),
+  'PROBE|' + frameBox(m, 'mirror  '),
+  'PROBE|' + shapeOf(d, '源  '),
+  'PROBE|' + shapeOf(md, '复印'),
+  'PROBE|源 段落 ' + tableOf(d),
+  'PROBE|复印段落 ' + tableOf(md),
+  'PROBE|对齐偏差 最大 |dx| = ' + worstAbs.toFixed(3) + ' px（' + worst.toFixed(3) + 'px @ ' + worstTxt + '）',
+  'PROBE|可见段落 源=' + vis + '  复印件总数=' + mirPs.length + '  纸缘最近的字 x=' + minX.toFixed(2),
+  'PROBE|判定：|dx| ' + (worstAbs < 0.5 ? '< 0.5px —— 复印件与真页对齐（只会漏出留白）' : '≥ 0.5px —— 复印件与真页错位'),
+]
+document.getElementById('probe').textContent = out.join('\n')
+
+/* =========================== 二、观感台正文 =========================== */
+const OLD = '檐角的水声一整夜没停。他把那本旧书翻到最后几页，字迹被水汽泡得发软，仍旧一行行读下去，直到窗纸泛出灰白。'
+const NEW = '天亮之前雨停了。屋檐下还挂着水，一滴一滴砸在青石板上，他合上书，把灯捻小，听见巷口有人在推车。'
+for (const el of document.querySelectorAll('.fake-page')) {
+  const who = el.dataset.who === 'old' ? '旧页' : '新页'
+  const text = el.dataset.who === 'old' ? OLD : NEW
+  el.innerHTML = Array.from({ length: 14 }, (_, i) =>
+    '<p>【' + who + String(i + 1).padStart(2, '0') + '】' + text + '</p>').join('')
+}
+
+/* =========================== 三、内核模式实验 ===========================
+
+   复印件的 document 是 iframe 那个 about:blank（PageMirror 直接往里 append），
+   源正文那份是 foliate 用 srcdoc/blob 写的书页。两者的**内核模式**未必一样 ——
+   一个 doctype 之差，行盒/分栏的断点就可能不同，复印件于是比真页多塞或少塞
+   一段，页缘冒出来的正是"错位的那一行"。
+   这里造两个除 doctype 外完全相同的盒子，灌同一套内容，直接对比断点。 */
+const fill = (doc, srcDoc) => {
+  doc.head.innerHTML = ''
+  doc.body.innerHTML = ''
+  doc.documentElement.style.cssText = ''
+  doc.body.style.cssText = ''
+  const base = doc.createElement('base')
+  base.href = srcDoc.baseURI
+  doc.head.append(base)
+  for (const n of srcDoc.head.querySelectorAll('style, link[rel~="stylesheet"]')) doc.head.append(n.cloneNode(true))
+  doc.documentElement.style.cssText = srcDoc.documentElement.style.cssText
+  doc.body.style.cssText = srcDoc.body.style.cssText
+  for (const n of Array.from(srcDoc.body.childNodes)) doc.body.append(n.cloneNode(true))
+}
+
+const mkFrame = (srcdoc) => new Promise((res) => {
+  const f = document.createElement('iframe')
+  f.setAttribute('sandbox', 'allow-same-origin')
+  f.setAttribute('scrolling', 'no')
+  f.style.cssText = 'position:absolute;left:-40000px;top:0;width:30000px;height:640px;border:0'
+  document.body.append(f)
+  if (srcdoc) { f.addEventListener('load', () => res(f), { once: true }); f.srcdoc = srcdoc }
+  else res(f)
+})
+
+/** 前几列的段数：断点一变，这个数就会变 */
+const headCols = (doc) => {
+  const m = new Map()
+  for (const el of doc.querySelectorAll('p')) {
+    const k = Math.round(el.getBoundingClientRect().left)
+    m.set(k, (m.get(k) ?? 0) + 1)
+  }
+  return [...m.entries()].sort((a, b) => a[0] - b[0]).slice(0, 4).map(([k, n]) => k + '×' + n).join(' ')
+}
+
+;(async () => {
+  const q = await mkFrame(null)
+  const s = await mkFrame('<!doctype html><html><head></head><body></body></html>')
+  fill(q.contentDocument, d)
+  fill(s.contentDocument, d)
+  const lines = [
+    'PROBE|模式实验 源         compat=' + d.compatMode + '  首几列 ' + headCols(d),
+    'PROBE|模式实验 about:blank compat=' + q.contentDocument.compatMode + '  首几列 ' + headCols(q.contentDocument),
+    'PROBE|模式实验 带doctype   compat=' + s.contentDocument.compatMode + '  首几列 ' + headCols(s.contentDocument),
+    'PROBE|模式实验 判定：' + (headCols(q.contentDocument) === headCols(d)
+      ? 'about:blank 与源**同断点** —— 模式不是成因'
+      : 'about:blank 与源**断点不同** —— 模式就是成因，复印件必须照源的 compatMode 重开文档'),
+  ]
+  document.getElementById('probe').textContent += '\n' + lines.join('\n')
+
+  /* 能不能把复印件那份文档**重开**成标准模式？
+     注意 sandbox 里**没给脚本权限**（PagesMirror 故意的：书里的 <script> 一律不执行），
+     document.open/write 未必被放行 —— 这一步就是来试这件事的。
+     放在最后：它会清掉 q 的内容，前面的量测已经取完了。 */
+  let reopen
+  try {
+    const doc = q.contentDocument
+    doc.open()
+    doc.write('<!doctype html><html><head></head><body><p>ok</p></body></html>')
+    doc.close()
+    reopen = 'open/write **可用** → compat=' + doc.compatMode
+  } catch (e) {
+    reopen = 'open/write 被拒 → ' + (e && e.name) + ': ' + (e && e.message)
+  }
+  document.getElementById('probe').textContent += '\nPROBE|模式实验 重开文档 ' + reopen
+})()
+
+/* 提亮的分档：起手(phase 0)必须是**纯纸色**，否则点击那一刻纸会先亮一截再动。
+   直接读计算样式，别靠肉眼 —— 两者在截图里只差一层极淡的渐变。 */
+{
+  const bgImg = (sel) => {
+    const el = document.querySelector(sel)
+    return el ? getComputedStyle(el).backgroundImage.replace(/\s+/g, ' ') : '(无)'
+  }
+  // 抠出渐变两端的颜色，比"起手两端是否同色" —— 不写死主题色。
+  // ⚠️ color-mix 算出来的是 `color(srgb 0.308 0.308 0.308)` 而**不是** rgb()，
+  // 只认 rgb() 的话会把"确实提亮了"判成"没有提亮"（踩过）。
+  const stops = (s) => {
+    const out = []
+    for (const m of s.matchAll(/rgba?\(([^)]*)\)/g)) {
+      const v = m[1].split(/[,\s/]+/).filter(Boolean).slice(0, 3).map(Number)
+      if (v.length === 3) out.push(v.map((n) => Math.round(n)).join(','))
+    }
+    for (const m of s.matchAll(/color\(srgb\s+([^)]*)\)/g)) {
+      const v = m[1].trim().split(/\s+/).slice(0, 3).map(Number)
+      if (v.length === 3) out.push(v.map((n) => Math.round(n * 255)).join(','))
+    }
+    return out.slice(0, 2)
+  }
+  const p0 = bgImg('#paper .flip .flip-front')
+  const p1 = bgImg('.pane[data-variant="slide"] .flip .flip-front')
+  const e0 = stops(p0), e1 = stops(p1)
+  document.getElementById('probe').textContent += '\nPROBE|提亮分档 phase0 = ' + p0
+    + '\nPROBE|提亮分档 phase1 = ' + p1
+    + '\nPROBE|提亮分档 判定：起手 ' + (e0.length === 2 && e0[0] === e0[1]
+      ? '两端同色（' + e0[0] + '）—— 点击瞬间不会先亮一下 ✓'
+      : '⚠ 起手就带渐变，会在点击瞬间闪一下（' + e0.join(' / ') + '）')
+    + '；起滑 ' + (e1.length === 2 && e1[0] !== e1[1]
+      ? e1[0] + ' → ' + e1[1] + '（提亮 ' + (Number(e1[1].split(',')[0]) - Number(e1[0].split(',')[0])) + ' 级）✓'
+      : '⚠ 没有提亮（' + e1.join(' / ') + '）')
+}
+
+/* 截图对比用：把滑走的那张纸收起来，纸面上剩下的就是**真页**。
+   摆在最后 —— 量测已经取完，动它不会影响上面的数字。 */
+if (Q.get('sheet') === 'off') {
+  const sp = document.querySelector('#paper .flip')
+  if (sp) sp.style.display = 'none'
+}
+
+document.title = 'probe-done'
+
+</script>
+</body>
+</html>

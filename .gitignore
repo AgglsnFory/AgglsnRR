@@ -8,6 +8,8 @@ _*.log
 .DS_Store
 # 无头 Edge 的 user-data-dir（视觉自检用，每次随手新建一个）
 .edge-tmp*
+# 视觉自检时 `--dump-dom` 的输出（上百 KB 的 DOM 快照，验完就删，不该进库）
+.dump-*.html
 # 构建验证用的替代输出目录
 # （WorkBuddy 的 safe-delete 会拦 vite 清空 dist，改用这个目录验证构建）
 .build-check
