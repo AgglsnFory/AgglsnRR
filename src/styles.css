@@ -395,7 +395,10 @@ select {
 }
 
 /* macOS 走 `titleBarStyle: Overlay`（见 src-tauri/tauri.macos.conf.json）：
-   系统把红绿灯**浮在内容之上**，位置由 `trafficLightPosition` 定（x:16, y:14）。
+   系统把红绿灯**浮在内容之上**，位置由 `trafficLightPosition` 定（x:16, y:20）。
+   ⚠️ y **不是**「按钮距顶多少」—— tao 只拿它算标题栏容器的高度（`按钮高 + y`），
+   按钮实际距顶约 `y - 8`。要红绿灯落在 40px 标题栏的中线上，取 20 正好
+   （中心 20px）。填 14 得到的是距顶 6px，看着就是「贴着上边缘」。
    标题栏得把那段宽度让出来，否则左侧第一个按钮会压在关闭键底下。
    86px = 红绿灯自己占的宽（16 + 12×3 + 8×2 = 68）再加 18px 间隙。
    右边补一点内边距 —— Windows/Linux 靠自绘窗口按钮的 `margin-left` 撑开，
