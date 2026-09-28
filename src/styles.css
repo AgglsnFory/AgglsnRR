@@ -1279,7 +1279,7 @@ html[data-os='mac'] .titlebar {
   left: 50%;
   /* 跟 `.page-nos` 同步上抬（两者是同一块地方的两个分支，
      不是一个在窗口底、一个在纸张底 —— 阅读态纸张是铺满窗口的）。 */
-  bottom: 16px;
+  bottom: 24px;
   transform: translateX(-50%);
   z-index: 16;
   font-size: 14px;
@@ -1305,10 +1305,10 @@ html[data-os='mac'] .titlebar {
   position: absolute;
   left: var(--pg-inset, 0);
   right: var(--pg-inset, 0);
-  /* 往上抬一档（主人要求）。正文区的底边就压在纸张底边上（`.reader-host` 是
-     `bottom: 0`），末行底下只剩分页余量那点空 —— 再往上就要开始盖字了，
-     所以这里只抬 8px、不贪。 */
-  bottom: 16px;
+  /* 往上抬两档了（8 → 16 → 24，主人逐步看着调）。正文区的底边就压在纸张
+     底边上（`.reader-host` 是 `bottom: 0`），末行底下只剩分页余量那点空 ——
+     再往上就要开始盖字，这条线是能抬的上限附近。 */
+  bottom: 24px;
   z-index: 16;
   display: grid;
   grid-template-columns: 1fr;
