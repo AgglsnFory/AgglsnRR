@@ -1277,9 +1277,9 @@ html[data-os='mac'] .titlebar {
 .reader-hint {
   position: absolute;
   left: 50%;
-  /* 跟 `.page-nos` 同步上抬（两者是同一块地方的两个分支，
-     不是一个在窗口底、一个在纸张底 —— 阅读态纸张是铺满窗口的）。 */
-  bottom: 24px;
+  /* 与 `.page-nos` 用同一个底距 —— 两者是同一块地方的两个分支，
+     不该一个在窗口底、一个在纸张底（阅读态纸张是铺满窗口的）。 */
+  bottom: var(--page-foot-pad, 32px);
   transform: translateX(-50%);
   z-index: 16;
   font-size: 14px;
@@ -1305,10 +1305,13 @@ html[data-os='mac'] .titlebar {
   position: absolute;
   left: var(--pg-inset, 0);
   right: var(--pg-inset, 0);
-  /* 往上抬两档了（8 → 16 → 24，主人逐步看着调）。正文区的底边就压在纸张
-     底边上（`.reader-host` 是 `bottom: 0`），末行底下只剩分页余量那点空 ——
-     再往上就要开始盖字，这条线是能抬的上限附近。 */
-  bottom: 24px;
+  /* 底距跟着「上下边距」走：那条边距就是正文与纸张边缘之间的空白带，
+     页码本来长在带子里（纸质书的页脚位置）。换算与封顶见 bookFrame.ts 的
+     pageNoOffset() —— 边距默认 40 时这里是 32；滑块拉到最大的 140 也只到 56，
+     页码不会跟着爬到页面中部去跟正文抢视线。
+     ⚠️ 纠正一次误判：曾以为「正文一路排到纸张底边、末行底下只剩分页余量」，
+     那只是看了 `.reader-host` 的 CSS —— 实际四个引擎都按 marginY 给正文留上下白。 */
+  bottom: var(--page-foot-pad, 32px);
   z-index: 16;
   display: grid;
   grid-template-columns: 1fr;

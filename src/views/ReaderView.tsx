@@ -6,7 +6,7 @@ import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
 import { usePrefs } from '../prefs'
-import { computeFrame, opticalTopPad } from '../readers/bookFrame'
+import { computeFrame, opticalTopPad, pageNoOffset } from '../readers/bookFrame'
 import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
 import ComicReader from '../readers/ComicReader'
@@ -528,6 +528,13 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
    * 每页余量都不同，固定值必然在某些页补过头，补半个字号才是统计上正确的。
    */
   const topPad = opticalTopPad(prefs.fontSize)
+
+  /**
+   * 页脚页码离纸张底边的距离。跟着「上下边距」走、并封顶 —— 换算在 bookFrame.ts，
+   * 这里只是取一次。用 CSS 变量下发：页码在 `.book-frame` 里、百分比兜底在 `.reader` 上，
+   * 两层都要读到，所以挂在最外那层（见下面 `.reader` 的 style）。
+   */
+  const footPad = pageNoOffset(prefs.marginY)
 
   const flush = useCallback(() => {
     if (saveTimer.current) {
@@ -1387,7 +1394,14 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   else speakStat = `停在 ${speakPos.index + 1} / ${speakPos.total} 段`
 
   return (
-    <div className="reader" data-chrome={chromeOn ? 'on' : 'off'} data-tour={tourOn ? 'on' : 'off'}>
+    <div
+      className="reader"
+      data-chrome={chromeOn ? 'on' : 'off'}
+      data-tour={tourOn ? 'on' : 'off'}
+      /* 页码/百分比的底距挂在这层：`.page-nos` 在 `.book-frame` 里、
+         `.reader-hint` 是 `.reader` 的直接子，两边都要读得到。 */
+      style={{ '--page-foot-pad': `${footPad}px` } as CSSProperties}
+    >
       <TitleBar
         surface="desk"
         hidden={!chromeOn}

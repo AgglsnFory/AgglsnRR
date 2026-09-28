@@ -90,6 +90,28 @@ export function opticalTopPad(fontSize: number): number {
   return Math.round(fontSize / 2)
 }
 
+/**
+ * 页码离**纸张底边**的距离。
+ *
+ * 页码长在「正文区」与「纸张边缘」之间那条空白带里 —— 那就是纸质书的页脚位置，
+ * 而那条带子的高度正是用户的「上下边距」（`Prefs.marginY`；四个引擎都按它给正文
+ * 留上下白：foliate 走 `renderer` 的 `margin`，另外三家直接给容器加 padding）。
+ * 所以边距调大时页码必须跟着往上走：否则带子越宽、页码越缩在纸的最下沿，
+ * 看着像掉出去了，而不是「页脚」。
+ *
+ * 但要**封顶**：这个滑块最大能拉到 140px，页码照比例跟上就会爬到页面中部、
+ * 跟正文抢视线（那时也早就不像页脚了）。`PAGE_NO_MAX` 就是那个「页码离下边距的
+ * 最大距离」—— 到顶之后边距再加，页码就停在那儿。
+ *
+ * 边距拉到最小时（8px）页码会贴近纸底、甚至压住末行 —— 那时正文本来就贴着纸边，
+ * 没有地方留给页脚了。这是「把边距调到极小」的必然代价，不另做特殊处理。
+ */
+const PAGE_NO_MAX = 56
+const PAGE_NO_RATIO = 0.8
+export function pageNoOffset(marginY: number): number {
+  return Math.min(PAGE_NO_MAX, Math.round(marginY * PAGE_NO_RATIO))
+}
+
 export interface BookFrame {
   /** 一屏几页 */
   cols: 1 | 2
