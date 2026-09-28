@@ -1,0 +1,123 @@
+/**
+ * 翻页动画的速度曲线 —— 一根 `cubic-bezier`，两个旋钮。
+ *
+ * 为什么单独一个模块，而不是把四个数直接写进 CSS：这条曲线**不只驱动位移**。
+ * 纸快滑出去时要提亮一点（见 styles.css 的 `flip-sheen-grow`），而"起亮"的
+ * 时刻定在**路程走到 2/3** 那一刻 —— 那是曲线的函数。换了曲线，那个时刻就变了，
+ * 所以它必须由同一份数学推出来。两边各写一份常数，迟早对不上，
+ * 而症状是"纸亮了但还没怎么动"这种最难归因的观感问题。
+ *
+ * 四个控制点里锁死两个：
+ *   - `x1 = 0.22`：起手的**时间**刻度。锁死它，一个旋钮才只管一件事。
+ *   - `y2 = 1`：收尾速度**收到 0**（水平落地）。最后一下是"滑进去"而不是"撞到位"。
+ *
+ * 剩下两个各管一头：
+ *   - 起手（0~100）→ `y1`。`y1 / x1` 就是起步瞬间的瞬时速度
+ *     （相对全程平均速度的倍数：3.64 就是"起手是平均速度的 3.6 倍"）。
+ *   - 收尾（0~100）→ `x2`。⚠️ **`x2` 越大，末尾越快** —— 曲线更早贴近终点，
+ *     最后那截爬得短。所以这个映射是**正的**（值大 = 收得急），
+ *     别按"数大 = 慢"的直觉反着写。固定 `y1 = 0.80` 实测：`x2 = 0.22` 时
+ *     最后 5% 的路程要花掉 48% 的时间，`x2 = 0.60` 时只花 31%。
+ *
+ * ⚠️ 两个旋钮不是正交的：总时长固定，起手一快，留给自己收尾的时间自然就多
+ * —— 把"起手"往右拉，下面那行"最后 5% 路程用掉多少时间"也会跟着变大。
+ * 这是三次贝塞尔的自由度的极限（只有两个可调点），不是映射写错了；
+ * 界面上两个滑杆各自把**实测**读数写在小字里，用户看得到这个联动。
+ */
+
+/** 一条缓动曲线的四个控制点（x1, y1, x2, y2），与 CSS 的 cubic-bezier 同序 */
+export type Ease4 = readonly [number, number, number, number]
+
+/** 起手控制点锁死：只让"高度"变 */
+const X1 = 0.22
+/** 收尾控制点锁死：只让"横坐标"变。y=1 = 水平落地，收尾速度正好为 0 */
+const Y2 = 1
+
+/** 两个旋钮的默认档。原先写死的那条曲线（0.22, 0.61, 0.36, 1）在这套映射下等效于 32 / 37
+    —— 默认 70 / 45 就是"起手快一点、收尾慢一点"：
+    起手斜率 2.77 → 3.64、最后 5% 的路程用掉的时间 34% → 40%。 */
+export const FLIP_EASE_DEFAULT = { start: 70, end: 45 } as const
+
+/** 滑杆的量程 */
+export const FLIP_EASE_RANGE = { min: 0, max: 100, step: 5 } as const
+
+/**
+ * 提亮的起跑线：**路程**走到这里才开始长（见 styles.css 的 `flip-sheen-grow`）。
+ * 取 2/3 是因为这条曲线是 easeOut 型 —— 到 2/3 路程时纸已经走掉大半，
+ * 剩下的正是"差不多要滑出去"那一截。
+ */
+export const SHEEN_AT = 2 / 3
+
+const fallback = (v: unknown, def: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : def
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+
+/** 收 4 位小数：`0.45 + 0.005 * 80` 在 IEEE754 里会算出 0.8500000000000001，直接拼进 CSS 很难看 */
+const round4 = (v: number): number => Math.round(v * 1e4) / 1e4
+
+/** 两个旋钮 → 一条曲线。入参容错：库里存坏的值只当默认档，不能让曲线算成 NaN */
+export function flipEase(start: number, end: number): Ease4 {
+  const s = clamp(fallback(start, FLIP_EASE_DEFAULT.start), 0, 100)
+  const e = clamp(fallback(end, FLIP_EASE_DEFAULT.end), 0, 100)
+  return [X1, round4(0.45 + 0.005 * s), round4(0.22 + 0.0038 * e), Y2]
+}
+
+/** 交给 CSS 的那串（注入到 `--flip-ease`） */
+export function flipEaseCss(start: number, end: number): string {
+  const [x1, y1, x2, y2] = flipEase(start, end)
+  return `cubic-bezier(${x1}, ${y1}, ${x2}, ${y2})`
+}
+
+/** 三次贝塞尔在一个维度上的取值（P0 = 0、P3 = 1，所以只需要两个控制点） */
+function bez(p1: number, p2: number, t: number): number {
+  const u = 1 - t
+  return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t
+}
+
+/**
+ * 二分求根。`f` 在 [0,1] 上单调，32 步够到 1e-9 —— 比闭式解好读，
+ * 而且不必担心三次方程的判别式分支（那才是容易写错的地方）。
+ */
+function solve(f: (t: number) => number, target: number): number {
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 32; i++) {
+    const mid = (lo + hi) / 2
+    if (f(mid) < target) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
+}
+
+/** 时间（0~1）→ 位移进度（0~1）。与浏览器跑 `cubic-bezier` 的结果一致 */
+export function flipProgress(ease: Ease4, time: number): number {
+  const t = solve((k) => bez(ease[0], ease[2], k), clamp(time, 0, 1))
+  return bez(ease[1], ease[3], t)
+}
+
+/** 位移进度（0~1）→ 时间（0~1）。反向用：把"路程走到哪儿"换算成"第几毫秒" */
+export function flipTimeAt(ease: Ease4, progress: number): number {
+  return solve((k) => flipProgress(ease, k), clamp(progress, 0, 1))
+}
+
+export interface FlipFeel {
+  /** 前 10% 的**时间**走掉多少**路程**（0~1）—— 起手快不快 */
+  takeoff: number
+  /** 最后 5% 的**路程**用掉多少**时间**（0~1）—— 收尾慢不慢 */
+  landing: number
+}
+
+/**
+ * 把一条曲线的"手感"读成两个数，给设置面板当说明用。
+ *
+ * 为什么不直接把 y1 / x2 显示出来：那两个数只有写过这条曲线的人才看得懂，
+ * 用户要判断的是"起步是不是够快、最后是不是够慢"，那就报这两个百分比。
+ */
+export function flipFeel(start: number, end: number): FlipFeel {
+  const ease = flipEase(start, end)
+  return {
+    takeoff: flipProgress(ease, 0.1),
+    landing: 1 - flipTimeAt(ease, 0.95),
+  }
+}

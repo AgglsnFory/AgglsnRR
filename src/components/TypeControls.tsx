@@ -11,6 +11,7 @@ import {
   normHex,
   shiftPaper,
 } from '../palette'
+import { FLIP_EASE_RANGE, flipFeel } from '../flipEase'
 import { FONT_FAMILIES, MEASURE_LABELS, THEME_LABELS, usePrefs } from '../prefs'
 import type { FontKey, ThemeName } from '../prefs'
 import { MEASURE_CHARS } from '../readers/bookFrame'
@@ -25,6 +26,8 @@ function Slider({
   max,
   step,
   suffix,
+  note,
+  disabled,
   onChange,
 }: {
   label: string
@@ -33,6 +36,9 @@ function Slider({
   max: number
   step: number
   suffix: string
+  /** 滑杆下面的小字：说清"这个数到底管什么手感"。`<b>` 里只有一个数字，说不清 */
+  note?: string
+  disabled?: boolean
   onChange: (v: number) => void
 }) {
   return (
@@ -47,8 +53,10 @@ function Slider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
       />
+      {note && <div className="sld-note">{note}</div>}
     </div>
   )
 }
@@ -245,6 +253,10 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
   const measureShort =
     measureTarget > 0 && measureChars !== undefined && measureChars < measureTarget - 1
 
+  // 两个速度旋钮折算成"手感"（读法见 flipEase.ts）。每次渲染重算是刻意的：
+  // 几十步二分，比 memo 的依赖数组更好维护 —— 拖动滑杆本来就该立刻反映出来。
+  const feel = flipFeel(prefs.flipEaseStart, prefs.flipEaseEnd)
+
   return (
     <>
       <div className="field">
@@ -329,24 +341,64 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
       </div>
 
       {prefs.readerMode === 'paginated' && (
-        <div className="field">
-          <label>翻页动画</label>
-          <button
-            className="switch"
-            data-on={prefs.pageAnim}
-            onClick={() => update({ pageAnim: !prefs.pageAnim })}
-          >
-            <span className="switch-dot" aria-hidden />
-            横向滑动
-            <em>{prefs.pageAnim ? '滑走旧页' : '直接跳页'}</em>
-          </button>
+        <>
+          <div className="field">
+            <label>翻页动画</label>
+            <button
+              className="switch"
+              data-on={prefs.pageAnim}
+              onClick={() => update({ pageAnim: !prefs.pageAnim })}
+            >
+              <span className="switch-dot" aria-hidden />
+              横向滑动
+              <em>{prefs.pageAnim ? '滑走旧页' : '直接跳页'}</em>
+            </button>
+            {/*
+              这里**不读**系统的「减少动态效果」。系统那个开关管的是全平台的通用过渡，
+              拿它决定阅读器的翻页观感并不合适 —— 而且它是静默生效的，
+              开着系统开关的人只会以为"这功能没做出来"。
+              要不要播，由这个开关说了算。
+            */}
+          </div>
+
           {/*
-            这里**不读**系统的「减少动态效果」。系统那个开关管的是全平台的通用过渡，
-            拿它决定阅读器的翻页观感并不合适 —— 而且它是静默生效的，
-            开着系统开关的人只会以为"这功能没做出来"。
-            要不要播，由这个开关说了算。
+            起手 / 收尾速度。这两个数不直接等于缓动曲线的参数 ——
+            映射与理由统一写在 src/flipEase.ts，这里只负责把"手感"翻译成人话：
+            `<b>` 里那个数（0~100）用户看不懂，下面那行小字才说得清。
+            关掉「横向滑动」时**留着不藏、只禁用**（与上面「双页对开」同一个做法）：
+            藏起来的话，用户会以为这两个设置不存在。
           */}
-        </div>
+          <Slider
+            label="起手速度"
+            value={prefs.flipEaseStart}
+            min={FLIP_EASE_RANGE.min}
+            max={FLIP_EASE_RANGE.max}
+            step={FLIP_EASE_RANGE.step}
+            suffix=""
+            disabled={!prefs.pageAnim}
+            note={
+              prefs.pageAnim
+                ? `前 10% 的时间走掉 ${Math.round(feel.takeoff * 100)}% 的路程`
+                : '「横向滑动」关着，先把它打开'
+            }
+            onChange={(v) => update({ flipEaseStart: v })}
+          />
+          <Slider
+            label="收尾速度"
+            value={prefs.flipEaseEnd}
+            min={FLIP_EASE_RANGE.min}
+            max={FLIP_EASE_RANGE.max}
+            step={FLIP_EASE_RANGE.step}
+            suffix=""
+            disabled={!prefs.pageAnim}
+            note={
+              prefs.pageAnim
+                ? `最后 5% 的路程用掉 ${Math.round(feel.landing * 100)}% 的时间`
+                : '「横向滑动」关着，先把它打开'
+            }
+            onChange={(v) => update({ flipEaseEnd: v })}
+          />
+        </>
       )}
 
       <div className="field">

@@ -1154,15 +1154,44 @@ html[data-os='mac'] .titlebar {
   --flip-shift: 100%;
 }
 
-/* 一段滑完。曲线收在 **0 斜率**（easeOut）—— 起手利落，越接近到位越慢，
-   最后那截"慢慢滑进去"就是这次要的手感。
+/* 一段滑完。曲线由**设置里那两个旋钮**算出来，ReaderView 以 `--flip-ease` 注入
+   （映射与理由见 src/flipEase.ts），所以这里写的只是一个兜底值 —— 它对应
+   "起手 70 / 收尾 45"那一档：起手斜率 3.64（平均速度的 3.6 倍），最后 5% 的路程
+   要花掉 40% 的时间。曲线收在 **0 斜率**（y2 = 1，水平落地）——
+   起手利落、越接近到位越慢，最后那截"慢慢滑进去"。
    时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。
 
    提亮不在这里 —— 它挂在 `.flip-front` 的 `flip-sheen-grow` 上（见下），
-   但**用同一个 `--flip-ms`**，所以两个时钟同源、同帧起跑。 */
+   用的也是同一根曲线推出来的时刻（`--flip-sheen-delay` / `--flip-sheen-ms`），
+   所以两个时钟同源、同帧起跑。 */
 .flip[data-phase='1'] {
   transform: translateX(var(--flip-shift));
-  transition: transform var(--flip-ms, 340ms) cubic-bezier(0.22, 0.61, 0.36, 1);
+  transition: transform var(--flip-ms, 340ms)
+    var(--flip-ease, cubic-bezier(0.22, 0.8, 0.391, 1));
+}
+
+/* 帘子：纸在**点击那一帧是全透明的**，用这么点时间淡到不透明。
+   这一帧底下的真页还是旧的那一幅（换页被 ReaderView 推迟到帘子盖实之后），
+   两层内容一模一样 —— 所以这一帧的画面与点击前**逐点相同**，
+   复印件上那点"不该冒出来的字"不会"啪"地出现，只会随帘子浮上来。
+
+   ⚠️ 触发挂在 `data-idle` 上，**不能挂 `data-phase`**：phase 在"翻页中"
+   与"静止"两种状态下都是 0，挂在它上面的话选择器没变化、动画不会重启，
+   第二次点击就没有帘子了（而且只在开应用那一次生效，属于静默失效的坑）。
+
+   ⚠️ `both`：动画结束停在 100% —— 后面起滑时纸必须是实的。
+   时长由 ReaderView 注入（`--flip-fade`），要短：它是一段"什么都没动"的时间。 */
+.flip[data-idle='false'] .flip-face {
+  animation: flip-veil-in var(--flip-fade, 40ms) linear both;
+}
+
+@keyframes flip-veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .flip-face {
@@ -1172,6 +1201,8 @@ html[data-os='mac'] .titlebar {
 
 /* 滑走的这一层**必须完全不透明** —— 它挡着的正是"要翻走的那一页"，
    一透就把底下的新页泄出来，滑动就变成"内容闪一下换掉"。
+   （唯一的例外是点击那一帧的**帘子**，见上面的 `flip-veil-in`：
+   那 40ms 里底下还是同一页，透出来也不会变样。）
    正面是一块纸色：平动没有折缝、也没有"纸被自己角度挡光"，
    原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。
 
@@ -1199,22 +1230,24 @@ html[data-os='mac'] .titlebar {
   background-position: 0 0;
 }
 
-/* 提亮的**时刻表**：前 30% 时长一个字都不亮，之后边滑边亮，滑完那一刻最亮。
-   30% 这个数不是随便挑的 —— transform 那条曲线是 easeOut，前 30% 的时间
-   已经走掉约 **2/3 的路程**，也就是"差不多要滑出去"的那个当口。
-   ⚠️ 要更晚才亮就调这个数（`0%, 30%` 里的 30%）：45% ≈ 路程 82% 才起亮。
-   ⚠️ 这条用 linear 而不是跟着 transform 的 easeOut —— 它管的是亮度，
-   亮度匀速淡入才对；跟着 easeOut 会一上来就冲到底，等于没分档。 */
+/* 提亮的**时刻表**：起跑线定在"路程走到 2/3"，之前一个字都不亮，之后边滑边亮，
+   滑完那一刻最亮。
+   ⚠️ 那两个数由 ReaderView 按**当前这条缓动曲线**反推出来
+   （`flipEase.flipTimeAt(曲线, 2/3)`），不是写死的百分比 —— 曲线的形状就是
+   "时间↔路程"的映射，曲线一换，同一个"2/3 路程"对应的时刻就变了。
+   写死的兜底值对应默认曲线（起手 70 / 收尾 45）。
+   ⚠️ 这条用 linear 而不是跟着位移曲线：它管的是亮度，亮度匀速淡入才对；
+   跟着位移曲线会一上来就冲到底，等于没分档。 */
 .flip[data-phase='1'] .flip-front {
-  animation: flip-sheen-grow var(--flip-ms, 340ms) linear both;
+  animation: flip-sheen-grow var(--flip-sheen-ms, 254ms) linear var(--flip-sheen-delay, 86ms)
+    both;
 }
 
 @keyframes flip-sheen-grow {
-  0%,
-  30% {
+  from {
     background-size: 0% 100%;
   }
-  100% {
+  to {
     background-size: 100% 100%;
   }
 }
@@ -2843,6 +2876,15 @@ input[type='range'] {
   accent-color: var(--accent);
   background: transparent;
   cursor: pointer;
+}
+
+/* 滑杆下面的小字。滑杆右边那个 `<b>` 只放得下一个数（"起手速度 70"），
+   说不清"70 是什么手感"—— 手感那半句放这里，占满一整行。 */
+.sld-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-faint);
 }
 
 select {

@@ -31,14 +31,17 @@
   }
   .fake-page p { margin: 0 0 0.75em; text-indent: 2em }
   /* 观感台：同一次翻页的**三个时刻**。真机上这些是 transition 跑出来的，
-     这里「冻帧」把它钉住：`--freeze` 是给提亮动画的**负延迟**（直接跳到那一刻）
-     再把动画暂停，transform 直接给那一刻的位移。
-     刻度与 App 一致（340ms = FLIP_MS），所以这里的 t 就是真机的 t。 */
+     这里「冻帧」把它钉住：`--freeze` 是「从翻页开始算的第几毫秒」（写成负的），
+     位移按当前曲线直接算好写在这儿，提亮动画的负延迟则要**减掉它的起跑线**
+     （提亮不是从 t=0 起跑，是从 `--flip-sheen-delay` 那一帧起跑）。
+     刻度与 App 一致（340ms = FLIP_MS），所以这里的 t 就是真机的 t。
+     ⚠️ 曲线一改（设置里那两个旋钮），下面三个位移数要重算 ——
+     判据在 flipEase.ts：`flipProgress(曲线, t/340)`。 */
   .pane[data-moment='t0']  .flip { transform: translateX(0) }
-  .pane[data-moment='t44'] .flip { transform: translateX(-85%) }
-  .pane[data-moment='t60'] .flip { transform: translateX(-93%) }
+  .pane[data-moment='t44'] .flip { transform: translateX(-87.4%) }
+  .pane[data-moment='t60'] .flip { transform: translateX(-95.1%) }
   .pane .flip[data-phase='1'] .flip-front {
-    animation-delay: var(--freeze, 0ms);
+    animation-delay: calc(var(--flip-sheen-delay, 86ms) + var(--freeze, 0ms));
     animation-play-state: paused;
   }
 
@@ -61,7 +64,7 @@
   </div>
 
   <div class="cap" style="left:40px;top:762px">
-    观感台 · graphite · 同一次翻页（整幅向左退场）的三个时刻　左：t=0 刚点下去（底色层宽度 0%，与真页**逐像素同色**）　中：t=44%（路程 85%，才亮起来，亮的是贴着左缘那一截）　右：t=60%（路程 93%，只剩一条，最亮）
+    观感台 · graphite · 同一次翻页（整幅向左退场）的三个时刻　左：t=0 刚点下去（底色层宽度 0%，与真页**逐像素同色**）　中：t=150ms（路程 87%，才亮起来，亮的是贴着左缘那一截）　右：t=204ms（路程 95%，只剩一条，最亮）
   </div>
   <div class="pane" data-moment="t0"  style="left:40px;top:790px; --freeze:0ms">
     <div class="fake-paper">
@@ -361,6 +364,39 @@ const headCols = (doc) => {
     + (/^0%/.test(t0.backgroundSize)
       ? 't=0 底色层宽 0 ＝ 起手与原背景一模一样 ✓'
       : '⚠ 起手就已经有底色层，会先亮一下')
+}
+
+/* ===== 帘子：点击那一帧纸是**全透明**的，这里把那一帧钉住来量 =====
+   难点在于"重跑"：这份文档一加载就触发过帘子动画（`data-idle='false'` 在标记里），
+   等到量测跑完早就结束在收尾状态（`both` → 1）—— 直接读只会读到 1。
+   所以先摘掉 animation、强制重排把动画状态清零，再交还给样式表从头起跑，
+   紧接着 pause 在指定的那一毫秒。读到的才是"点击那一刻"的值。
+   ⚠️ 三个数都对不上就别信这页面上的观感台 —— 帘子是**全屏**的东西。 */
+{
+  const face = document.querySelector('#paper .flip-face')
+  const at = (delay) => {
+    face.style.animation = 'none'
+    void face.offsetWidth // 强制重排：动画状态归零
+    face.style.animation = '' // 交还给样式表里的 flip-veil-in
+    face.style.animationDelay = delay
+    face.style.animationPlayState = 'paused'
+    return getComputedStyle(face).opacity
+  }
+  const durMs = parseFloat(getComputedStyle(face).animationDuration) * 1000
+  const op0 = at('0ms')
+  const opMid = at(`-${durMs / 2}ms`)
+  const opEnd = at(`-${durMs}ms`)
+  const ok = op0 === '0' && opEnd === '1'
+  document.getElementById('probe').textContent +=
+    `\nPROBE|帘子 时长 ${durMs}ms   t=0 → 透明度 ${op0}   t=${durMs / 2}ms → ${opMid}   t=${durMs}ms → ${opEnd}`
+    + `\nPROBE|帘子 判定：${ok
+      ? '起手 0（＝这一帧画面与点击前**逐点相同**，复印件漏出的那点字在这一帧不存在）✓，收尾 1（起滑时纸是实的）✓'
+      : '⚠ 起手或收尾不对，帘子没盖住/没让开'}`
+  // 截图对照用：把帘子永久钉在 t=0（纸不可见）——应当与 ?sheet=off 的画面逐像素相同
+  if (Q.get('veil') === '0') {
+    face.style.animationDelay = '0ms'
+    face.style.animationPlayState = 'paused'
+  }
 }
 
 /* 截图对比用：把滑走的那张纸收起来，纸面上剩下的就是**真页**。

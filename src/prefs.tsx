@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api'
+import { FLIP_EASE_DEFAULT } from './flipEase'
 import { BASE_ACCENT, adaptiveAccent, isDarkPaper, normHex, effectiveInk, suggestInk } from './palette'
 import type { MeasureKey } from './readers/bookFrame'
 
@@ -35,6 +36,19 @@ export interface Prefs {
    * 拿它来砍掉阅读器的核心观感并不合适 —— 要不要播，由用户在这里说了算。
    */
   pageAnim: boolean
+  /**
+   * 翻页动画的**起手**与**收尾**速度（各 0~100，只在这个开关打开时用得上）。
+   *
+   * 为什么要给用户调：翻页手感是主观的 —— 有人要"啪"地一下走完，有人要最后那截
+   * 慢慢滑进去。原来这两个数是写死在 CSS 里的常数，改一次就得重新编译，
+   * 而这类"差一点点"的观感只有在真机上边看边调才定得下来。
+   *
+   * 这两个数**不直接等于曲线参数**，映射与理由统一写在 `src/flipEase.ts`
+   * （起手 → 第一个控制点的高度；收尾 → 第二个控制点的横坐标，**值大 = 收得急**）。
+   * 提亮的起跑时刻也由同一条曲线推出，所以改这里不用再去动 CSS。
+   */
+  flipEaseStart: number
+  flipEaseEnd: number
   /**
    * 页脚那行字（页码 / 给不出页码时的百分比）是否显示。默认开。
    *
@@ -144,6 +158,9 @@ export const DEFAULT_PREFS: Prefs = {
   indent: 2,
   readerMode: 'paginated',
   pageAnim: true,
+  // 起手比原先快一点、收尾比原先慢一点（原先写死那条等效于 32 / 37）
+  flipEaseStart: FLIP_EASE_DEFAULT.start,
+  flipEaseEnd: FLIP_EASE_DEFAULT.end,
   // 默认显示 —— 与加这个开关之前的行为一致，不给老用户惊喜
   pageNum: true,
   // 默认「用我调的排版」—— 与加这个开关之前的行为完全一致，不给老用户惊喜

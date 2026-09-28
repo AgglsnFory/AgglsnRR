@@ -5,6 +5,7 @@ import type { Annotation, Book, Bookmark, ChatMessage, LookupEntry, SystemVoice 
 import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
+import { SHEEN_AT, flipEase, flipEaseCss, flipTimeAt } from '../flipEase'
 import { usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad, pageNoOffset } from '../readers/bookFrame'
 import { PageMirror } from '../readers/pageMirror'
@@ -138,8 +139,23 @@ const CHROME_HOTZONE = 64
 /** 离开热区后再留这么久才收起。留一点缓冲，否则从顶端往下扫会「刚露头就没了」 */
 const CHROME_LINGER = 420
 /** 横向滑动一次走完的时长。要跟 CSS 的 --flip-ms 一致（那边只有兜底值）。
-    缓动在 CSS 里，是收在 0 斜率的 easeOut —— 起手利落、越接近到位越慢。 */
+    缓动**不再写死**在这里或 CSS 里：由设置里的「起手速度 / 收尾速度」两个旋钮
+    算出来（见 flipEase.ts），以 `--flip-ease` 注入 CSS，同时用来反推提亮的起跑时刻。 */
 const FLIP_MS = 340
+/**
+ * 「帘子」—— 纸在**点击那一帧是全透明的**，用这么点时间淡到不透明。
+ *
+ * 为什么宁可有这一帧：纸盖上去的那一瞬间，底下的真页**还没换页**（换页被推迟到
+ * 帘子盖实之后，见 turn()），两层内容一模一样 —— 于是这一帧的画面与点击前
+ * **逐点相同**，复印件上那点"不该冒出来的字"不会"啪"地出现，只会随帘子浮上来。
+ * ⚠️ 必须短：它是一段"什么都没动"的时间，长了就成了"点了没反应"。
+ */
+const FLIP_FADE = 40
+/**
+ * 换页与起滑推迟到这一刻才发生。比帘子多留一帧余量 ——
+ * 撞在帘子收尾那一帧上的话，透明度还差一点点，换页会被看见。
+ */
+const FLIP_COVER = FLIP_FADE + 20
 /** 首次进入的翻页指引停留多久，之后自己淡去 */
 const TOUR_MS = 10000
 
@@ -590,14 +606,38 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   }, [flush, onClose])
 
   /**
+   * 提亮的"时刻表"：起跑线定在**路程走到 2/3**，那之后才边滑边亮。
+   *
+   * ⚠️ 必须由**当前这条缓动曲线**反推，不能写死百分比：曲线的形状就是"时间↔路程"
+   * 的映射，换了曲线，同一个"2/3 路程"对应的时间就变了。
+   * 两处各写一份常数的话，症状是"纸亮了但还没怎么动"——很难归因到设置项上。
+   * 时长与位移共用 `--flip-ms`，两段动画同钟起跑。
+   */
+  const sheen = useMemo(() => {
+    const ease = flipEase(prefs.flipEaseStart, prefs.flipEaseEnd)
+    const at = flipTimeAt(ease, SHEEN_AT)
+    return {
+      delay: Math.round(at * FLIP_MS),
+      ms: Math.max(1, Math.round((1 - at) * FLIP_MS)),
+    }
+  }, [prefs.flipEaseStart, prefs.flipEaseEnd])
+
+  /**
    * 翻页：整幅**复印件**横向滑出，新的一幅从对侧露出来。
    *
-   * **换页的时机是关键：在动画的第 0 帧。**
-   * 纸先在 t=0 盖上「当前这一幅」（不透明），同一帧里真正 next()，
-   * 于是滑动全程：滑走的永远是旧内容、露出来的永远是新的 —— 一次空白都不会有。
+   * **时机是这次改动的重点，分三步走：**
+   * 1. 纸以**全透明**出现（帘子动画 0%）。此刻底下的真页还是"要翻走的那一幅"，
+   *    两层内容一模一样 → 这一帧的画面与点击前**逐点相同**。
+   *    （这就是用户报的"点击侧边冒出不该有的字"的解法：那点字不再"啪"地出现。）
+   * 2. 帘子淡到不透明（`--flip-fade`，很短）。
+   * 3. 帘子盖实那一帧里**换页 + 起滑**。纸此时不透明且还停在原位，正好挡住换页。
    *
-   * 纸是**整幅**的（双页时两页一起走）。早先只盖住被翻的那半页，另半页就在 t=0
-   * 抢先换成新内容，看着像"只有一页在动"；整幅覆盖之后这个破绽没有了。
+   * ⚠️ 早先换页是紧跟着"盖上"那一帧做的（"换页必须在 t=0"）。现在**推迟到第 3 步**
+   * 是被第 1 步逼的：纸全透明时换页，整幅新内容会当场露出来 —— 那就成了
+   * "整页文字瞬间换掉"，比原来那点字更显眼。推迟的那两帧里画面完全没变，看不出来。
+   *
+   * 纸是**整幅**的（双页时两页一起走）。早先只盖住被翻的那半页，另半页就在
+   * 换页那一帧抢先换成新内容，看着像"只有一页在动"；整幅覆盖之后这个破绽没有了。
    *
    * 方向：next 整幅向左退场（新的自右缘露出来），prev 镜像。
    *
@@ -634,22 +674,20 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       // （拿不到正文 iframe 时它什么都不做，纸上就还是原来那张没有内容的白纸。）
       pageMirror.current.sync(flipPageRef.current, nav.pageFrame?.() ?? null)
 
-      // flushSync：必须让这张纸**先真的画出来**，再换页。
-      // 否则盖纸与新内容可能落在两次绘制里，那半页会先闪一下新内容。
+      // ① 纸以全透明出现（帘子的 0%）。
+      // flushSync：必须让这张纸**先真的画出来**，否则盖纸与换页可能落在两次绘制里。
       flushSync(() => setFlip({ dir, phase: 0 }))
-      go()
 
-      // 双 rAF：等盖纸这一帧真的绘出来，再开始滑。
-      // 否则浏览器把「插入」和「滑到位」合并成同一帧，transform 没有起始值，动画直接丢。
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          setFlip({ dir, phase: 1 })
-          flipTimer.current = window.setTimeout(() => {
-            setFlip(null)
-            flipping.current = false
-          }, FLIP_MS + 60)
-        }),
-      )
+      // ② 等帘子盖实 —— 这一帧里换页 + 起滑。
+      // 计时器复用同一个 ref：两段永远不会同时挂着，卸载时清掉的就是当前那一段。
+      flipTimer.current = window.setTimeout(() => {
+        go()
+        setFlip({ dir, phase: 1 })
+        flipTimer.current = window.setTimeout(() => {
+          setFlip(null)
+          flipping.current = false
+        }, FLIP_MS + 60)
+      }, FLIP_COVER)
     },
     [nav, prefs.readerMode, prefs.pageAnim],
   )
@@ -1497,7 +1535,13 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
           {
             '--tap-w': `${tapW}px`,
             '--page-x': `${pageX}px`,
+            // 翻页那一套四个数：时长、缓动（由设置里的两个旋钮算）、帘子淡入时长、
+            // 以及提亮的起跑线与时长。全部挂在这里，CSS 只读，不再自己算。
             '--flip-ms': `${FLIP_MS}ms`,
+            '--flip-ease': flipEaseCss(prefs.flipEaseStart, prefs.flipEaseEnd),
+            '--flip-fade': `${FLIP_FADE}ms`,
+            '--flip-sheen-delay': `${sheen.delay}ms`,
+            '--flip-sheen-ms': `${sheen.ms}ms`,
             '--page-top-pad': `${topPad}px`,
           } as CSSProperties
         }
