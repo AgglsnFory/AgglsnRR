@@ -30,14 +30,16 @@
     color: var(--reader-fg); overflow: hidden;
   }
   .fake-page p { margin: 0 0 0.75em; text-indent: 2em }
-  /* 观感台上把那张纸直接摆到「滑出 35%」：真机上这一段由 transition 跑出来，
-     这里给终值，好看的是一路的样子而不是某一帧的巧合。 */
-  .pane .flip { transform: translateX(-35%) }
-  /* 对照 1：把渐变摘掉 = 加这一笔之前的样子 */
-  .pane[data-variant='old'] .flip-front { background-image: none }
-  /* 对照 2：亮边压在「新页露出来」的那条接缝上（备选，不进 App） */
-  .pane[data-variant='seam'] .flip-front {
-    background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--reader-bg) 62%, var(--flip-sheen) 100%);
+  /* 观感台：同一次翻页的**三个时刻**。真机上这些是 transition 跑出来的，
+     这里「冻帧」把它钉住：`--freeze` 是给提亮动画的**负延迟**（直接跳到那一刻）
+     再把动画暂停，transform 直接给那一刻的位移。
+     刻度与 App 一致（340ms = FLIP_MS），所以这里的 t 就是真机的 t。 */
+  .pane[data-moment='t0']  .flip { transform: translateX(0) }
+  .pane[data-moment='t44'] .flip { transform: translateX(-85%) }
+  .pane[data-moment='t60'] .flip { transform: translateX(-93%) }
+  .pane .flip[data-phase='1'] .flip-front {
+    animation-delay: var(--freeze, 0ms);
+    animation-play-state: paused;
   }
 
   #probe { position: absolute; left: 40px; top: 1112px; color: #9fd; font-size: 11px; white-space: pre }
@@ -59,9 +61,9 @@
   </div>
 
   <div class="cap" style="left:40px;top:762px">
-    观感台 · graphite · 同一滑出进度（35%）　左：现状（纯纸色，看不出有纸在动）　中：亮边朝**滑出方向**（本次改的）　右：亮边压在**新页露出的接缝**上（备选）
+    观感台 · graphite · 同一次翻页（整幅向左退场）的三个时刻　左：t=0 刚点下去（底色层宽度 0%，与真页**逐像素同色**）　中：t=44%（路程 85%，才亮起来，亮的是贴着左缘那一截）　右：t=60%（路程 93%，只剩一条，最亮）
   </div>
-  <div class="pane" data-variant="old"   style="left:40px;top:790px">
+  <div class="pane" data-moment="t0"  style="left:40px;top:790px; --freeze:0ms">
     <div class="fake-paper">
       <div class="fake-page" data-who="new"></div>
       <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
@@ -69,7 +71,7 @@
       </span>
     </div>
   </div>
-  <div class="pane" data-variant="slide" style="left:500px;top:790px">
+  <div class="pane" data-moment="t44" style="left:500px;top:790px; --freeze:-150ms">
     <div class="fake-paper">
       <div class="fake-page" data-who="new"></div>
       <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
@@ -77,7 +79,7 @@
       </span>
     </div>
   </div>
-  <div class="pane" data-variant="seam"  style="left:960px;top:790px">
+  <div class="pane" data-moment="t60" style="left:960px;top:790px; --freeze:-204ms">
     <div class="fake-paper">
       <div class="fake-page" data-who="new"></div>
       <span class="flip" data-dir="next" data-phase="1" data-idle="false" aria-hidden>
@@ -333,17 +335,32 @@ const headCols = (doc) => {
     }
     return out.slice(0, 2)
   }
-  const p0 = bgImg('#paper .flip .flip-front')
-  const p1 = bgImg('.pane[data-variant="slide"] .flip .flip-front')
-  const e0 = stops(p0), e1 = stops(p1)
-  document.getElementById('probe').textContent += '\nPROBE|提亮分档 phase0 = ' + p0
-    + '\nPROBE|提亮分档 phase1 = ' + p1
-    + '\nPROBE|提亮分档 判定：起手 ' + (e0.length === 2 && e0[0] === e0[1]
-      ? '两端同色（' + e0[0] + '）—— 点击瞬间不会先亮一下 ✓'
-      : '⚠ 起手就带渐变，会在点击瞬间闪一下（' + e0.join(' / ') + '）')
-    + '；起滑 ' + (e1.length === 2 && e1[0] !== e1[1]
-      ? e1[0] + ' → ' + e1[1] + '（提亮 ' + (Number(e1[1].split(',')[0]) - Number(e1[0].split(',')[0])) + ' 级）✓'
-      : '⚠ 没有提亮（' + e1.join(' / ') + '）')
+  // ① 亮端到底比纸色亮多少：从**任何**一个 .flip-front 的渐变里读两端（不写死主题色）
+  const grad = bgImg('#paper .flip .flip-front')
+  const e = stops(grad)
+  // ② 三个时刻各自"底色层长到多宽了" —— 这才是"什么时候才亮"的唯一判据：
+  //    层宽 0 = 这一层根本不画 = 底色与真页一模一样。
+  const mom = [...document.querySelectorAll('.pane')].map((p) => {
+    const cs = getComputedStyle(p.querySelector('.flip-front'))
+    const tf = getComputedStyle(p.querySelector('.flip')).transform
+    const dx = tf === 'none' ? 0 : new DOMMatrixReadOnly(tf).m41
+    const w = p.querySelector('.fake-paper').clientWidth
+    return 'PROBE|提亮 · ' + p.dataset.moment.padEnd(4)
+      + ' 冻帧=' + cs.animationDelay.padEnd(8)
+      + ' 位移=' + (Math.round((-dx / w) * 100) + '%').padStart(4)
+      + '  底色层=' + cs.backgroundSize.padEnd(9)
+      + ' → ' + (/^0%/.test(cs.backgroundSize) ? '没画（底色＝纯纸色）' : '已长出来')
+  })
+  const t0 = getComputedStyle(document.querySelector('.pane[data-moment="t0"] .flip-front'))
+  document.getElementById('probe').textContent += '\n' + mom.join('\n')
+    + '\nPROBE|提亮 判定：'
+    + (e.length === 2
+      ? '亮端 ' + e[1] + ' vs 纸色 ' + e[0] + '（+'
+        + (Number(e[1].split(',')[0]) - Number(e[0].split(',')[0])) + ' 级）；'
+      : '⚠ 渐变里读不出两端颜色；')
+    + (/^0%/.test(t0.backgroundSize)
+      ? 't=0 底色层宽 0 ＝ 起手与原背景一模一样 ✓'
+      : '⚠ 起手就已经有底色层，会先亮一下')
 }
 
 /* 截图对比用：把滑走的那张纸收起来，纸面上剩下的就是**真页**。

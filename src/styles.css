@@ -1109,21 +1109,20 @@ html[data-os='mac'] .titlebar {
   transform: translateX(0);
   /* 复印件比纸宽得多（它是整条分栏），必须裁到纸面上 */
   overflow: hidden;
-  /* 滑走那一页的底色 —— 比纸色亮一点点，亮度朝**滑出的方向**递增。
+  /* 滑走那一页的底色 —— 比纸色亮一点点，亮端落在**最后离场的那条边**上。
      为什么要有这一笔：纸的底色与底下那页**完全一样**，平动起来是看不见的，
      眼睛只看到"旧字往一边走、新字从另一边冒出来"，那一下就像闪了一下。
      给滑走的那张纸一点自己的亮度，边界就出来了，整页（连背景）在滑这件事才看得见。
 
-     ⚠️ 这里是**起手档**：`--flip-sheen` 就是纸色本身 = 渐变两端的颜色一样 = 看不见。
-     真提亮的那一档在下面 `[data-phase='1']` —— 非这样不可：
-     phase 0 那两帧纸还**停在原地**（rAF×2 之后才起滑），
-     如果那两帧已经带上渐变，点击的瞬间整张纸会先比真页亮一截、而且没动，
-     那就成了另一次"闪"。让它跟起滑同帧出现，动作才连贯。
+     ⚠️ **起手一点都不许亮**（主人 2026-09-28：「一开始不要亮，要跟原背景一样，
+     到了差不多要滑出去的时候才亮」）—— 所以这里只定义**颜色**，
+     "什么时候看得见"交给 `.flip-front` 那条 `background-size` 动画：
+     尺寸 0 时这一层压根不存在，露出来的是纯纸色；纸快滑出去了才长出来。
 
      走 color-mix 从纸色提亮、不写死 hex：五套主题各自成立。
      ⚠️ 纸色越接近纯白余量越小；`#ffffff` 那种纸上提亮量正好是 0 ——
      数学上就浅不了了，不是这条写坏了。 */
-  --flip-sheen: var(--reader-bg);
+  --flip-sheen: color-mix(in srgb, var(--reader-bg) 90%, #fff);
 }
 
 /* 只在翻页那一刻提升合成层：常驻会把里面的复印件一起推进合成层，白占一份显存 */
@@ -1159,10 +1158,9 @@ html[data-os='mac'] .titlebar {
    最后那截"慢慢滑进去"就是这次要的手感。
    时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。
 
-   提亮也挂在这一档：与 transform 同一次样式重算落地，
-   所以"纸开始动"和"纸亮起来"是同一帧，中间不会多出一帧亮着不动的纸。 */
+   提亮不在这里 —— 它挂在 `.flip-front` 的 `flip-sheen-grow` 上（见下），
+   但**用同一个 `--flip-ms`**，所以两个时钟同源、同帧起跑。 */
 .flip[data-phase='1'] {
-  --flip-sheen: color-mix(in srgb, var(--reader-bg) 90%, #fff);
   transform: translateX(var(--flip-shift));
   transition: transform var(--flip-ms, 340ms) cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -1174,21 +1172,51 @@ html[data-os='mac'] .titlebar {
 
 /* 滑走的这一层**必须完全不透明** —— 它挡着的正是"要翻走的那一页"，
    一透就把底下的新页泄出来，滑动就变成"内容闪一下换掉"。
-   正面是一块纸色（见 `--flip-sheen`）：平动没有折缝、也没有"纸被自己角度挡光"，
+   正面是一块纸色：平动没有折缝、也没有"纸被自己角度挡光"，
    原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。
 
-   底色是**一条横贯的渐变**而不是纯色：靠**滑出的那一侧**亮一点点。
-   方向按 data-dir 分两条 —— next 整幅向左退场，所以左边最亮；
-   prev 镜像过来。gradient 的 100% 端就是"那边"，别写反。 */
+   提亮 = **一层从"最后离场的那条边"长出来的横贯渐变**：
+   - 起手 `background-size: 0% 100%` → 这层压根不存在 = 底色与真页**一模一样**；
+   - 快滑出去时才由动画长到 100%，长出来的方向就是 `background-position` 顶着的那侧。
+   方向按 data-dir 分两条 —— next 整幅向左退场，亮端在**右**（滑出的反侧）；
+   prev 镜像。gradient 的 100% 端就是"那边"，别写反。
+
+   ⚠️ 之所以用"长出来"而不是"整张一起淡入"：纸的**可见部分**是它还没出画的那一截，
+   而这一层是从那条边起长的 —— 于是"能看见的那点纸"永远落在渐变最亮的那一头，
+   哪怕动画只走到一半，看起来也已经亮得出来。整张一起淡入就没有这个效果。 */
 .flip-front {
   visibility: visible;
   /* 兜底色：color-mix 认不出来时（老内核）就是这个纯色，等于回到没有渐变之前 */
   background-color: var(--reader-bg);
-  background-image: linear-gradient(to left, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-repeat: no-repeat;
+  background-position: 100% 0;
+  background-size: 0% 100%;
 }
 
 .flip[data-dir='prev'] .flip-front {
-  background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-image: linear-gradient(to left, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-position: 0 0;
+}
+
+/* 提亮的**时刻表**：前 30% 时长一个字都不亮，之后边滑边亮，滑完那一刻最亮。
+   30% 这个数不是随便挑的 —— transform 那条曲线是 easeOut，前 30% 的时间
+   已经走掉约 **2/3 的路程**，也就是"差不多要滑出去"的那个当口。
+   ⚠️ 要更晚才亮就调这个数（`0%, 30%` 里的 30%）：45% ≈ 路程 82% 才起亮。
+   ⚠️ 这条用 linear 而不是跟着 transform 的 easeOut —— 它管的是亮度，
+   亮度匀速淡入才对；跟着 easeOut 会一上来就冲到底，等于没分档。 */
+.flip[data-phase='1'] .flip-front {
+  animation: flip-sheen-grow var(--flip-ms, 340ms) linear both;
+}
+
+@keyframes flip-sheen-grow {
+  0%,
+  30% {
+    background-size: 0% 100%;
+  }
+  100% {
+    background-size: 100% 100%;
+  }
 }
 
 /* 静止：整张纸收起来。纸是常驻挂载的（复印件的容器必须稳定，见 ReaderView），
