@@ -1143,7 +1143,7 @@ fn sync_run(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
 /// 绿色版就是靠这条成立的，不能动。
 ///
 /// macOS：**不能**用 exe 同级。`.app` 是个包，可执行文件在
-/// `Bookshelf.app/Contents/MacOS/` 里面，往那儿写数据有三个问题：
+/// `AgglsnRead.app/Contents/MacOS/` 里面，往那儿写数据有三个问题：
 /// ① 包内目录对普通用户只读，应用一旦签名更是必然失败；
 /// ② 应用一更新，整个 `.app` 被替换掉，数据跟着一起没 —— 且用户不会想到要备份包内部；
 /// ③ 迁移助理 / Time Machine 只认 Application Support，包内的东西不会被带走。

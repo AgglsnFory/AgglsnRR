@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 在 macOS 上打出能直接双击的 Bookshelf.app（顺带一个 .dmg）。
+# 在 macOS 上打出能直接双击的 AgglsnRead.app（顺带一个 .dmg）。
 #
 #   bash scripts/build-mac.sh
 #
@@ -37,12 +37,12 @@ say "node $(node -v) · $(cargo --version)"
 say "开始打包。Rust 那边要编全文索引和 UnRAR 的 C++，第一次要几分钟"
 npm run tauri build
 
-APP="src-tauri/target/release/bundle/macos/Bookshelf.app"
+APP="src-tauri/target/release/bundle/macos/AgglsnRead.app"
 [ -d "$APP" ] || die "没找到 $APP —— 原因在上面的构建输出里。"
 
 say "打好了"
 printf '   应用  %s\n' "$APP"
-# dmg 的文件名带版本和架构（Bookshelf_0.1.0_aarch64.dmg 这样），所以用通配找
+# dmg 的文件名带版本和架构（AgglsnRead_0.1.0_aarch64.dmg 这样），所以用通配找
 find src-tauri/target/release/bundle/dmg -name '*.dmg' -maxdepth 1 2>/dev/null |
   sed 's/^/   镜像  /'
 
@@ -54,7 +54,7 @@ cat <<'NOTE'
   系统不会给它打 quarantine 标记。
   但**拷到另一台 Mac 上**再开时，那边会以「来路不明的开发者」为由拦住。
   两条路：右键 → 打开 → 再点「打开」（只需一次）；或者先跑一句
-    xattr -dr com.apple.quarantine "Bookshelf.app"
+    xattr -dr com.apple.quarantine "AgglsnRead.app"
   想彻底解决就去苹果开发者账号弄个签名证书，然后：
     APPLE_SIGNING_IDENTITY="Developer ID Application: 你的名字 (TEAMID)" \
       bash scripts/build-mac.sh

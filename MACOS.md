@@ -21,7 +21,7 @@ dmg 要用 `hdiutil`、发布要过 `codesign` —— 这三样只有 macOS 上�
 
 | 位置 | 原来 | macOS 上的后果 | 现在 |
 |---|---|---|---|
-| `src-tauri/src/lib.rs`<br>`data_dir` | 数据目录取 exe 同级的 `data/` | 那是 `Bookshelf.app/Contents/MacOS/data/` —— **包内部只读**，签名之后必然写失败；退一步说，就算写进去了，应用一更新整个 `.app` 被替换，**书架和进度一起没** | macOS 分支改用 `~/Library/Application Support/com.agglsn.bookshelf`。<br>Windows / Linux **不动**（绿色版靠 exe 同级那条） |
+| `src-tauri/src/lib.rs`<br>`data_dir` | 数据目录取 exe 同级的 `data/` | 那是 `AgglsnRead.app/Contents/MacOS/data/` —— **包内部只读**，签名之后必然写失败；退一步说，就算写进去了，应用一更新整个 `.app` 被替换，**书架和进度一起没** | macOS 分支改用 `~/Library/Application Support/com.agglsn.bookshelf`。<br>Windows / Linux **不动**（绿色版靠 exe 同级那条） |
 | `tauri.conf.json`<br>+ `tauri.macos.conf.json` | `decorations: false`（无边框，窗口键自绘） | **连红绿灯都没了** —— 窗口关不掉、最小化不了 | 平台配置改成 `decorations: true` + `titleBarStyle: Overlay` + `hiddenTitle: true` + `trafficLightPosition` |
 | `src/components/TitleBar.tsx` | 自绘 最小化 / 最大化 / 关闭 | 和系统红绿灯**同时出现**，屏幕上两套关闭按钮 | macOS 上整块不渲染（`platform.ts` 的 `nativeWindowControls`） |
 | `src/styles.css` | 标题栏左内边距 14px | 左侧第一个按钮压在关闭键底下 | `[data-os='mac']` 时左内边距 **86px**，给红绿灯让位 |

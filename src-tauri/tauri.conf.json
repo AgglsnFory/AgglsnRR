@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Bookshelf",
+  "productName": "AgglsnRead",
   "version": "0.1.0",
   "identifier": "com.agglsn.bookshelf",
   "build": {
