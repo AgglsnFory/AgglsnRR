@@ -49,6 +49,26 @@ export const PDF_FORMATS = ['pdf']
 export const TEXT_FORMATS = ['txt', 'md', 'markdown', 'html', 'htm']
 export const CONVERT_FORMATS = ['doc', 'docx', 'rtf', 'odt', 'chm', 'lit']
 
+/**
+ * 「添加图书」的文件对话框要列出的扩展名。
+ *
+ * 与后端 `scanner.rs` 的 `INDEXED` **一一对应**，两边都得改。
+ * 不一致的症状很隐蔽：文件明明选得到，加进来之后却标着「待支持格式」。
+ */
+export const INDEXED_EXTENSIONS = [
+  ...FOLIATE_FORMATS,
+  'txt',
+  'md',
+  'markdown',
+  'html',
+  'htm',
+  'pdf',
+  ...COMIC_FORMATS,
+  ...CONVERT_FORMATS,
+  'mp3',
+  'm4b',
+]
+
 export type Engine = 'foliate' | 'comic' | 'pdf' | 'text'
 
 /** 已接入阅读引擎的格式。其余格式会被收进书库但标记为「待支持」。 */
@@ -285,6 +305,14 @@ export const api = {
   openBook: (id: number) => invoke<Book>('open_book', { id }),
   listScanDirs: () => invoke<string[]>('list_scan_dirs'),
   addScanDir: (path: string) => invoke<ScanSummary>('add_scan_dir', { path }),
+  /**
+   * 单独添加几本书：只认这几个文件，**不扫描它们所在的目录**。
+   *
+   * 与 `addScanDir` 的分工见后端 `add_book_files` 的注释。
+   * 返回里的 `failed` 包含「选进来的文件不支持 / 读不到」的那几个 ——
+   * 会显示给用户，别把它当成"出错"整批放弃。
+   */
+  addBookFiles: (paths: string[]) => invoke<ScanSummary>('add_book_files', { paths }),
   removeScanDir: (path: string) => invoke<Book[]>('remove_scan_dir', { path }),
   rescanAll: () => invoke<ScanSummary>('rescan_all'),
   removeBook: (id: number) => invoke<Book[]>('remove_book', { id }),
@@ -374,6 +402,16 @@ export const api = {
    */
   writeTextFile: (path: string, contents: string) =>
     invoke<number>('write_text_file', { path, contents }),
+
+  // ---- 交给系统 ----
+  /**
+   * 用系统默认浏览器打开一个外链（划词浮层上的「网上探索」）。
+   *
+   * ⚠️ 不能在前面直接写 `window.open`：WebView2 里的新窗口归壳管，
+   * 默认既不开系统浏览器、也不开新窗口，只会**什么都没发生**。
+   * 后端也只放行 http / https —— 见 `open_external` 的注释。
+   */
+  openExternal: (url: string) => invoke<void>('open_external', { url }),
 
   // ---- 朗读的声音 ----
   /**

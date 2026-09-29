@@ -6,7 +6,7 @@ import { api, engineOf, needsConvert } from '../api'
 import type { Engine } from '../api'
 import { DEFAULT_HIGHLIGHT, HIGHLIGHT_COLORS } from '../highlight'
 import { SHEEN_AT, flipEase, flipEaseCss, flipTimeAt } from '../flipEase'
-import { usePrefs } from '../prefs'
+import { WEB_SEARCH, usePrefs } from '../prefs'
 import { computeFrame, opticalTopPad, pageNoOffset } from '../readers/bookFrame'
 import { PageMirror } from '../readers/pageMirror'
 import FoliateReader from '../readers/FoliateReader'
@@ -1158,6 +1158,34 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   }, [sel])
 
   /**
+   * 当前选的搜索引擎。取不着就回落必应 —— 一个被改坏的设置
+   * 不该把这颗按钮变成死的（`WEB_SEARCH` 是常量表，引用稳定，
+   * 所以放进下面那个 useCallback 的依赖里不会每次重建）。
+   */
+  const webEngine = WEB_SEARCH[prefs.webSearch] ?? WEB_SEARCH.bing
+
+  /**
+   * 划词「网上探索」：把选中的文字交给系统默认浏览器去搜。
+   *
+   * 用的是**原文**（`excerpt`）而不是浮层上那个整洁的词条（`sel.word`）——
+   * 后者是词典的检索键，长句会被截到 40 字；而「网上探索」往往正是为了
+   * 找这句话的出处、看这本书之外的说法，截一半就搜不到了。
+   *
+   * ⚠️ 必须走 Rust 那条 `open_external`：WebView2 里的 `window.open` 归壳管，
+   * 默认既不开系统浏览器、也不开新窗口，只会**什么都没发生**。
+   *
+   * 浮层**不关**：这个动作不看结果（浏览器会抢走焦点），回来时浮层还在，
+   * 想换个搜索引擎再搜一次不必重新划词 —— 与「高亮」那排按钮一致。
+   */
+  const exploreWeb = useCallback(() => {
+    const query = (sel?.excerpt ?? '').trim()
+    if (!query) return
+    void api
+      .openExternal(webEngine.url + encodeURIComponent(query))
+      .catch((e) => onNotify(e instanceof Error ? e.message : String(e)))
+  }, [sel, webEngine, onNotify])
+
+  /**
    * 顶栏那个「问 AI」入口。
    *
    * **已经聊过的会话原样恢复**，不重置 —— 用户关掉面板多半只是想腾出地方看书，
@@ -1696,6 +1724,17 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 }
               >
                 问 AI
+              </button>
+              {/* 「网上探索」与「问 AI」是同一类动作（把这段文字送出去），
+                  区别只是送去哪儿：一个问模型、一个问整个互联网。
+                  查典故出处、看这本书之外的说法，本地词典和模型都给不了 ——
+                  所以它和「问 AI」一样放在锚点分支**外面**，PDF / TXT 上照样在 */}
+              <button
+                className="sel-act"
+                onClick={exploreWeb}
+                title={`用${webEngine.label}搜索这段文字`}
+              >
+                网上探索
               </button>
               <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
                 ×

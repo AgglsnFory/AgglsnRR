@@ -81,22 +81,47 @@ pub fn scan(root: &Path) -> Vec<ScannedFile> {
             Ok(m) => m,
             Err(_) => continue,
         };
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-        let (title, author) = parse_file_name(stem);
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        out.push(ScannedFile {
-            path: path.to_string_lossy().to_string(),
-            format: ext,
-            title,
-            author,
-            size: meta.len() as i64,
-            mtime,
-        });
+        out.push(make(path, ext, &meta));
     }
     out
+}
+
+/// 由一个文件拼出待入库记录。
+///
+/// `scan()`（扫目录）与 `one()`（单本添加）**共用这一段** —— 「书名怎么从文件名猜」
+/// 与「mtime 怎么算」只能有一份实现。分成两份迟早会出现「扫目录进来的和单本添加
+/// 进来的同一本书，元数据不一样」这种查起来极烦的偏差。
+fn make(path: &Path, format: String, meta: &std::fs::Metadata) -> ScannedFile {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let (title, author) = parse_file_name(stem);
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    ScannedFile {
+        path: path.to_string_lossy().to_string(),
+        format,
+        title,
+        author,
+        size: meta.len() as i64,
+        mtime,
+    }
+}
+
+/// 取**单个**文件（「添加图书」走这条）。
+///
+/// 目录、读不到元数据、扩展名不在 `INDEXED` 名单里 —— 一律 `None`。
+/// 调用方据此把「有几个没能加进来」报给用户，而不是悄悄跳过、装作全都成功。
+pub fn one(path: &Path) -> Option<ScannedFile> {
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path.extension().and_then(|s| s.to_str())?.to_ascii_lowercase();
+    if !is_indexed(&ext) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    Some(make(path, ext, &meta))
 }

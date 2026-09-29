@@ -92,7 +92,11 @@ pub fn cache_file(dir: &Path, id: i64, mtime: i64) -> PathBuf {
     dir.join(format!("{id}-{mtime}.epub"))
 }
 
-fn quiet(cmd: &mut Command) {
+/// 起子进程时别弹控制台黑框。
+///
+/// **跨模块共用**：`lib.rs` 的 `open_external` 起 `cmd.exe` 也要用同一个标志 ——
+/// 从 GUI 进程起控制台程序，不给 `CREATE_NO_WINDOW` 就会闪一下黑窗。
+pub(crate) fn quiet(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

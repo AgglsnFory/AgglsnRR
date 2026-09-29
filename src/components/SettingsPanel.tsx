@@ -12,7 +12,8 @@ import type {
   Tag,
 } from '../api'
 import { api, humanSize } from '../api'
-import { usePrefs } from '../prefs'
+import { WEB_SEARCH, usePrefs } from '../prefs'
+import type { WebSearchKey } from '../prefs'
 import { tagHue } from './TagBar'
 import TypeControls from './TypeControls'
 
@@ -690,6 +691,30 @@ export default function SettingsPanel({
           <button className="btn" onClick={pickAndImport} disabled={!!importing}>
             {importing && !files.some((f) => f.name === importing) ? '正在导入…' : '从文件导入…'}
           </button>
+        </div>
+      </div>
+
+      {/* 划词的第二个去处：往外走。上一块（离线词典）是「不联网」的，
+          这一块是「联网」的 —— 两者同源（都从划词开始），所以挨着放 */}
+      <div className="group">
+        <div className="group-head">网上探索</div>
+        <p className="group-desc">
+          阅读时划一段文字，浮层上会多一个「网上探索」——用系统默认浏览器搜这段文字。
+          本地词典查不到的（典故出处、这句话是不是引用、别的译本怎么写）交给
+          搜索引擎更快。默认必应；上不了谷歌就别选它。
+        </p>
+        <div className="ai-field">
+          <span className="ai-label">搜索引擎</span>
+          <select
+            value={prefs.webSearch}
+            onChange={(e) => update({ webSearch: e.target.value as WebSearchKey })}
+          >
+            {Object.entries(WEB_SEARCH).map(([key, engine]) => (
+              <option key={key} value={key}>
+                {engine.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

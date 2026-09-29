@@ -2,6 +2,19 @@ import type { FC } from 'react'
 
 export type Tab = 'library' | 'recent' | 'search' | 'notes' | 'stats' | 'settings'
 
+/**
+ * 「添加」那两个动作各自的上屏文案。App 与 Sidebar **共用同一份常量**。
+ *
+ * 为什么用字符串而不是两个布尔量：这两个值同时就是**按钮上的字** ——
+ * 「哪个按钮正在忙」只能由文字本身回答，拆成两个布尔量反而要多维护一张
+ * 「谁跟谁配对」的表。改文案也只需要改这一处。
+ *
+ * ⚠️ 再加添加类动作时，记得在下面也配上，否则那个按钮只会变灰、
+ * 不显示「正在……」，用户会以为点了没反应。
+ */
+export const BUSY_SCAN = '正在扫描…'
+export const BUSY_ADD_FILES = '正在添加图书…'
+
 interface Props {
   tab: Tab
   onTab: (tab: Tab) => void
@@ -11,8 +24,14 @@ interface Props {
   /** 高亮 + 笔记的条数（角标）。0 时不显示 */
   noteCount: number
   busy: string | null
+  /** 选一个文件夹，把里面的书都扫进来 */
   onAddDir: () => void
+  /** 只加选中的那几本书，不扫描它们所在的目录 */
+  onAddFiles: () => void
 }
+
+/** 这个动作在忙时按钮上显示进行中的文案，闲时显示它自己的名字 */
+const labelOf = (busy: string | null, mine: string, idle: string) => (busy === mine ? mine : idle)
 
 const GLYPH = {
   strokeWidth: 1.35,
@@ -81,6 +100,7 @@ export default function Sidebar({
   noteCount,
   busy,
   onAddDir,
+  onAddFiles,
 }: Props) {
   const countOf = (key: Tab) =>
     key === 'library'
@@ -131,9 +151,14 @@ export default function Sidebar({
       <div className="rail-spacer" />
 
       <div className="rail-footer">
+        {/* 「添加图书」在前：「加一本」是比「加一整个目录」更常发生的动作 */}
+        <button className="nav-item nav-action" onClick={onAddFiles} disabled={!!busy}>
+          <span className="nav-glyph">{busy === BUSY_ADD_FILES ? '' : '＋'}</span>
+          <span className="nav-label">{labelOf(busy, BUSY_ADD_FILES, '添加图书')}</span>
+        </button>
         <button className="nav-item nav-action" onClick={onAddDir} disabled={!!busy}>
-          <span className="nav-glyph">{busy ? '' : '＋'}</span>
-          <span className="nav-label">{busy ?? '添加目录'}</span>
+          <span className="nav-glyph">{busy === BUSY_SCAN ? '' : '＋'}</span>
+          <span className="nav-label">{labelOf(busy, BUSY_SCAN, '添加目录')}</span>
         </button>
         <div className="rail-dir">引用式书库 · 不改动原文件</div>
       </div>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>划词浮层操作行 —— 加「网上探索」之后会不会撑破</title>
+<!-- ★ 引**真样式表**：要验的正是 .dict-card（固定 340px）与 .sel-actions（nowrap flex）
+     这两条真实规则配在一起够不够宽。缺一条这个量测就不算数。
+     ⚠️ 样张自己的台面必须写在它**后面** —— 同权重时后写的赢。 -->
+<link rel="stylesheet" href="../../src/styles.css">
+<style>
+  body { margin: 0; background: #888; font: 12px/1.5 monospace; }
+  /* 卡片本来是 fixed + translate(-50%,-100%)，量测时摆平它，免得跑到视口外 */
+  #stage .dict-card { position: static; transform: none; margin: 14px; }
+  pre { margin: 12px; background: #111; color: #0f0; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<pre id="probe">…</pre>
+
+<script>
+  const trace = (e) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += `\n[错] ${e.message || e.reason || e.error || e.type || e}\n${(e.error || {}).stack || ''}`
+  }
+  addEventListener('error', trace, true)
+  addEventListener('unhandledrejection', trace)
+  const say = (s) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += s + '\n'
+  }
+</script>
+
+<script type="module">
+say('① 脚本起来了')
+
+const HL = ['#ffd866', '#a8e6a3', '#9fd0f5', '#f5a3c7', '#d7c4f7']
+
+function build(withExplore, wrap) {
+  const d = document.createElement('div')
+  d.className = 'dict-card'
+  d.innerHTML =
+    `<div class="sel-actions">
+       <span class="sel-label">高亮</span>
+       ${HL.map((c) => `<button class="hl-dot" style="--hl:${c}"></button>`).join('')}
+       <span class="sel-sep"></span>
+       <button class="sel-act">写笔记</button>
+       <button class="sel-act">问 AI</button>
+       ${withExplore ? '<button class="sel-act">网上探索</button>' : ''}
+       <button class="sel-close" aria-label="关闭">×</button>
+     </div>
+     <div class="dict-head"><span class="dict-word">词</span></div>`
+  if (wrap === true) d.querySelector('.sel-actions').style.flexWrap = 'wrap'
+  // ⚠️ 明确写 nowrap 而不是"什么都不设"：真样式表以后若自己加上了 flex-wrap，
+  //    这一档就失去了"改动前"的意义，量出来的对照也就没用了
+  else if (wrap === false) d.querySelector('.sel-actions').style.flexWrap = 'nowrap'
+  // undefined = 完全不动，量到的就是**真样式表当前的样子**（D 档用）
+  document.getElementById('stage').appendChild(d)
+  return d
+}
+
+/** 同一「行」的判据用**中心 Y**：这一行里 22px 的按钮与 15px 的色点
+    顶边不一样高（align-items: center），拿 top 分组会把一行拆成两行 */
+const rowLines = (row) =>
+  [...row.children].reduce((acc, el) => {
+    const r = el.getBoundingClientRect()
+    const c = Math.round(r.top + r.height / 2)
+    ;(acc[c] ||= []).push(el.textContent.trim() || '●')
+    return acc
+  }, {})
+
+/**
+ * 自然的排法要不要溢出。
+ *
+ * ⚠️ **不能拿 `scrollWidth` 当判据**：规范规定它「不小于 clientWidth」，
+ * 所以不溢出时它照样报 clientWidth —— 「需要 310 = 可用 310」会被读成
+ * 「一点余量都没有」，其实是「没溢出、余量多少不知道」。第一版就是这么读错的。
+ *
+ * 正确做法：把每一项的 `flex-shrink` 关掉（`flex: none`）量一遍，
+ * 看最后一个的右缘冲出容器多少 —— 那才是"按自然宽度需要多宽"。
+ */
+function naturalSpill(row) {
+  const kids = [...row.children]
+  const keep = kids.map((el) => el.style.flex)
+  kids.forEach((el) => (el.style.flex = 'none'))
+  const rowRight = row.getBoundingClientRect().right
+  const widths = kids.map((el) => el.getBoundingClientRect().width)
+  const spill = kids[kids.length - 1].getBoundingClientRect().right - rowRight
+  kids.forEach((el, i) => (el.style.flex = keep[i]))
+  return { widths, spill }
+}
+
+function probe(label, withExplore, wrap) {
+  const card = build(withExplore, wrap)
+  const row = card.querySelector('.sel-actions')
+  const kids = [...row.children]
+  const have = row.clientWidth
+
+  // 被压缩的项：现在的宽 < 自然宽。差值就是它被挤掉多少
+  const used = kids.map((el) => el.getBoundingClientRect().width)
+  const { widths: nat, spill } = naturalSpill(row)
+  const squeezed = kids
+    .map((el, i) => ({ el, d: nat[i] - used[i] }))
+    .filter((x) => x.d > 0.5)
+    .map((x) => `${x.el.textContent.trim() || '●'} ${nat[kids.indexOf(x.el)].toFixed(1)}→${used[kids.indexOf(x.el)].toFixed(1)}（-${x.d.toFixed(1)}）`)
+
+  // 文字被挤到容器外面：按钮自己有 scrollWidth 判据（它的 height 是写死的 22px，
+  // 所以"文字换行"不会让按钮变高，只会让字从盒子里溢出来）
+  const clipped = kids
+    .filter((el) => el.classList.contains('sel-act') && el.scrollWidth > el.clientWidth + 0.5)
+    .map((el) => `${el.textContent.trim()}(${el.clientWidth.toFixed(1)}<${el.scrollWidth.toFixed(1)})`)
+
+  const lines = Object.entries(rowLines(row))
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => v.join(' '))
+
+  say(`\n===== ${label} =====`)
+  say(`  可用 ${have.toFixed(1)}px · 按自然宽度需要 ${(have + spill).toFixed(1)}px → ` +
+      (spill > 0.5 ? `❌ 差 ${spill.toFixed(1)}px` : `✅ 还余 ${(-spill).toFixed(1)}px`))
+  say(`  被压缩的项：${squeezed.length ? squeezed.join('，') : '无'}`)
+  say(`  文字挤出按钮的：${clipped.length ? clipped.join('，') : '无'}`)
+  say(`  渲染成 ${lines.length} 行：${lines.map((l) => `[${l}]`).join(' ')}`)
+  return { spill, squeezed: squeezed.length, clipped: clipped.length }
+}
+
+const a = probe('A · 改动前（高亮 + 写笔记 + 问 AI）', false, false)
+const b = probe('B · 改动后（+ 网上探索），强制 nowrap', true, false)
+const c = probe('C · 改动后 + 行内注入 flex-wrap: wrap', true, true)
+const d = probe('D · 改动后 · **真样式表原样**（不注入任何东西）', true, undefined)
+
+say('\n===== 结论 =====')
+say(`A：${a.squeezed === 0 && a.clipped === 0 ? '本来就摆得下（没压没挤）' : '本来就挤'}`)
+say(`B：${b.spill > 0.5 || b.squeezed > 0 ? '❌ 靠把按钮压扁塞进来' : '✅ 摆得下'}`)
+say(`C：${c.squeezed === 0 && c.clipped === 0 ? '✅ 按钮保住自然宽度、没有溢出' : '❌ 换行也没救回来'}`)
+say(`D：${d.squeezed === 0 && d.clipped === 0 ? '✅ 真样式表里那条 flex-wrap 确实生效' : '❌ 真样式表还没生效（styles.css 没改到？）'}`)
+say(`对照：B 与 C/D 的差别只在 flex-wrap —— 这就是加的那一条`)
+say(`样式表生效自检：.dict-card 宽度 = ${getComputedStyle(document.querySelector('.dict-card')).width}` +
+    `（应为 340px，否则说明 styles.css 没进来，上面的数全不作数）`)
+</script>
+</body>
+</html>

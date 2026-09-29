@@ -72,11 +72,26 @@ impl ScanSummary {
 /// —— 那属于「打开时」的事，不放进扫描阶段（否则加一个装满 word 文档的目录
 /// 会卡到用户以为程序死了）。已有封面的书不再重复解包。
 fn ingest(state: &AppState, root: &str) -> Res<ScanSummary> {
+    ingest_files(state, scanner::scan(Path::new(root)))
+}
+
+/// 把一批**已经认出来的文件**收进书库。扫目录与「添加图书」共用这一段。
+///
+/// 分成两个函数是因为两者的**来源**不同 —— 一个是遍历目录、一个是用户点中的
+/// 那几个文件；但「怎么入库」必须完全一致，各写一份迟早会出现「扫目录进来的和
+/// 单本添加进来的同一本书，元数据不一样」这种查起来极烦的偏差。
+///
+/// `failed` 计的是「读不到、因此没解出元数据」的那几个：书照样进库（书名退回
+/// 文件名、封面留空），但用户有权知道有几本没解全。
+fn ingest_files<I>(state: &AppState, files: I) -> Res<ScanSummary>
+where
+    I: IntoIterator<Item = scanner::ScannedFile>,
+{
     let mut summary = ScanSummary {
         indexed: 0,
         ..Default::default()
     };
-    for file in scanner::scan(Path::new(root)) {
+    for file in files {
         summary.indexed += 1;
 
         let existing = {
@@ -201,6 +216,86 @@ fn rescan_all(state: State<'_, AppState>) -> Res<ScanSummary> {
         total.merge(ingest(&state, &dir)?);
     }
     Ok(total)
+}
+
+/// 「添加图书」：只把**选中的那几个文件**收进书库，**不扫描它们所在的目录**。
+///
+/// 与 `add_scan_dir` 是两条路，区别不只是快慢：
+/// - `add_scan_dir` 是「把这个文件夹里的书都找出来」，会递归整棵目录树，
+///   而且从此那个目录每次重扫都算数 —— 你把其中一本挪走，它就变成「失效图书」；
+/// - 这条只认你点的那几个文件，目录与书库之间**不留任何绑定**。
+///   想加一本放在「下载」里的书，不必为此把整个下载文件夹索引一遍。
+///
+/// 去重按**路径**，与扫描完全一致：同一个文件先单本添加、后又被目录扫到，
+/// 只会更新那一条，不会变成两本。
+#[tauri::command]
+fn add_book_files(state: State<'_, AppState>, paths: Vec<String>) -> Res<ScanSummary> {
+    let mut files = Vec::new();
+    let mut rejected = 0;
+    for path in &paths {
+        match scanner::one(Path::new(path)) {
+            Some(file) => files.push(file),
+            // 目录、不支持的格式、读不到 —— 记一笔就好，别静默跳过：
+            // 用户选了 5 个只进来 3 个，他得知道另外 2 个是怎么回事
+            None => rejected += 1,
+        }
+    }
+    let mut summary = ingest_files(&state, files)?;
+    summary.failed += rejected;
+    Ok(summary)
+}
+
+/// 用系统默认浏览器打开一个外链（划词浮层上的「网上探索」）。
+///
+/// ## 为什么只放行 http / https
+/// 这条命令能做的只有「把一个地址交给系统」，但它同时是前端**能拉起任意东西**
+/// 的一个口子。所以只认 http / https：`file:` / `javascript:` / 各家的私有协议
+/// 一律拒绝 —— 一个拼错的搜索词不该有机会变成"打开本机某个文件"。
+///
+/// ## 为什么还要挡字符
+/// Windows 那条路必须过 `cmd /c start`，而 cmd 会**重新解析**自己的命令行，
+/// `& | ^ "` 在里面不是普通字符。域名加百分号编码的查询串本来用不到它们，
+/// 与其去琢磨怎么转义，直接挡掉更省心。
+/// ⚠️ 所以搜索地址里**只能有一个查询参数** —— 以后想拼 `&` 加第二个参数，
+/// 就得先把这条路改成不经 cmd 的方式（如 `ShellExecuteW`）。
+///
+/// `quiet()` 是必须的：从 GUI 进程起 `cmd.exe` 不给 `CREATE_NO_WINDOW`
+/// 会闪一下黑框。
+///
+/// 为什么不在前端直接 `window.open`：WebView2 里的新窗口归壳管，
+/// 默认既不开系统浏览器、也不开新窗口，只会什么都没发生。
+#[tauri::command]
+fn open_external(url: String) -> Res<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("只允许打开 http / https 链接".to_string());
+    }
+    if url.chars().any(|c| c.is_control() || matches!(c, '"' | '&')) {
+        return Err("链接里有不安全的字符，已拒绝打开".to_string());
+    }
+
+    let mut cmd;
+    #[cfg(target_os = "windows")]
+    {
+        // `start` 会把**第一个**带引号的参数当作窗口标题，所以补一个空标题占位；
+        // 参数整体作为一个 arg 交给 Rust 转义，不经我们拼字符串
+        cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", &url]);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        cmd = std::process::Command::new("open");
+        cmd.arg(&url);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        cmd = std::process::Command::new("xdg-open");
+        cmd.arg(&url);
+    }
+
+    convert::quiet(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开浏览器：{e}"))
 }
 
 /// 只从书库移除索引，不动硬盘上的原文件（引用式书库的核心承诺）。
@@ -1128,6 +1223,8 @@ pub fn run() {
             add_scan_dir,
             remove_scan_dir,
             rescan_all,
+            add_book_files,
+            open_external,
             remove_book,
             missing_books,
             clean_missing_books,

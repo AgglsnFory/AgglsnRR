@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { Book, Tag } from './api'
-import { api, isReadable } from './api'
+import { INDEXED_EXTENSIONS, api, isReadable } from './api'
 import BookGrid from './components/BookGrid'
 import SettingsPanel from './components/SettingsPanel'
-import Sidebar from './components/Sidebar'
+import Sidebar, { BUSY_ADD_FILES, BUSY_SCAN } from './components/Sidebar'
 import type { Tab } from './components/Sidebar'
 import TagBar from './components/TagBar'
 import TagPicker from './components/TagPicker'
@@ -141,7 +141,7 @@ export default function App() {
   const addDir = async () => {
     const picked = await open({ directory: true, multiple: false, title: '选择电子书文件夹' })
     if (typeof picked !== 'string') return
-    setBusy('正在扫描…')
+    setBusy(BUSY_SCAN)
     try {
       const summary = await api.addScanDir(picked)
       await refresh()
@@ -153,8 +153,45 @@ export default function App() {
     }
   }
 
+  /**
+   * 单独加书：**只加选中的那几个文件**，不碰它们所在的目录。
+   *
+   * 与「添加目录」是两条路，选这个不是为了少点几下，而是为了不给书库留下
+   * 不必要的绑定 —— 加一本放在「下载」里的书，不该把整个下载文件夹
+   * 索引进来、也不该在以后每次重扫时都跟着算一遍。
+   *
+   * 这里允许**多选**：选一本就是"单独添加一本"，顺手多选几本也不该被拦。
+   * 返回里的 `failed` 是「选进来但不支持 / 读不到」的那几个，如实报出来 ——
+   * 选了 5 个只进来 3 个，用户得知道另外 2 个是怎么回事。
+   */
+  const addFiles = async () => {
+    const picked = await open({
+      multiple: true,
+      title: '选择要添加的图书',
+      // 与后端 scanner.rs 的 INDEXED 同一份名单（见 api.ts::INDEXED_EXTENSIONS）
+      filters: [{ name: '电子书', extensions: INDEXED_EXTENSIONS }],
+    })
+    if (!picked) return
+    const paths = Array.isArray(picked) ? picked : [picked]
+    if (paths.length === 0) return
+    setBusy(BUSY_ADD_FILES)
+    try {
+      const summary = await api.addBookFiles(paths)
+      await refresh()
+      notify(
+        summary.failed > 0
+          ? `新增 ${summary.added} 本，更新 ${summary.updated} 本；另有 ${summary.failed} 个没能加进来`
+          : `新增 ${summary.added} 本，更新 ${summary.updated} 本`,
+      )
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const rescan = async () => {
-    setBusy('正在扫描…')
+    setBusy(BUSY_SCAN)
     try {
       const summary = await api.rescanAll()
       await refresh()
@@ -264,7 +301,7 @@ export default function App() {
         left={
           <>
             <span className="rail-mark" aria-hidden />
-            <span className="brand-name">书架</span>
+            <span className="brand-name">AgglsnRead</span>
           </>
         }
       />
@@ -279,6 +316,7 @@ export default function App() {
           noteCount={noteCount}
           busy={busy}
           onAddDir={addDir}
+          onAddFiles={addFiles}
         />
 
         <main className="main">
@@ -345,10 +383,15 @@ export default function App() {
                     <p>
                       点左下角「添加目录」，选一个放电子书的文件夹。
                       <br />
+                      也可以点「添加图书」，只加你选中的那几本，不扫描它所在的目录。
+                      <br />
                       App 只扫描建索引，不会改动你的文件。
                     </p>
                     <button className="btn btn-primary" onClick={addDir} disabled={!!busy}>
-                      {busy ?? '添加目录'}
+                      {busy === BUSY_SCAN ? busy : '添加目录'}
+                    </button>
+                    <button className="btn" onClick={addFiles} disabled={!!busy}>
+                      {busy === BUSY_ADD_FILES ? busy : '添加图书'}
                     </button>
                   </div>
                 ) : visible.length === 0 ? (

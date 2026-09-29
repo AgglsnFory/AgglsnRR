@@ -9,6 +9,25 @@ export type ThemeName = 'auto' | 'light' | 'dark' | 'graphite' | 'sepia' | 'gree
 export type FontKey = 'song' | 'hei' | 'kai' | 'mono'
 export type ReaderMode = 'paginated' | 'scrolled'
 
+/**
+ * 划词「网上探索」用哪家搜索引擎。
+ *
+ * 做成偏好而不是写死：**能不能上谷歌因网络而异**，写死就等于替用户
+ * 把这件事决定了；而百度与必应哪个合口味也只有用户自己知道。
+ */
+export type WebSearchKey = 'bing' | 'baidu' | 'google'
+
+/**
+ * 搜索地址。⚠️ **只能有一个查询参数**（不带 `&`）——
+ * Windows 那条「交给系统浏览器」的路要过 `cmd`，`&` 在 cmd 里不是普通字符。
+ * 详见后端 `open_external` 的注释。
+ */
+export const WEB_SEARCH: Record<WebSearchKey, { label: string; url: string }> = {
+  bing: { label: '必应', url: 'https://www.bing.com/search?q=' },
+  baidu: { label: '百度', url: 'https://www.baidu.com/s?wd=' },
+  google: { label: '谷歌', url: 'https://www.google.com/search?q=' },
+}
+
 export interface Prefs {
   theme: ThemeName
   fontSize: number
@@ -131,6 +150,11 @@ export interface Prefs {
   aiKey: string
   aiModel: string
   /**
+   * 划词「网上探索」用哪家搜索引擎。默认必应 —— 国内直连可用，
+   * 结果页也比百度干净些。想换在「设置 → 网上探索」。
+   */
+  webSearch: WebSearchKey
+  /**
    * 多设备同步的目录。空串 = 还没开同步。
    *
    * 这是一个**网盘客户端正在同步的文件夹**（坚果云 / OneDrive / iCloud Drive…）。
@@ -186,6 +210,8 @@ export const DEFAULT_PREFS: Prefs = {
   aiBase: '',
   aiKey: '',
   aiModel: '',
+  // 不猜「用户肯定上谷歌」：谷歌在国内要代理，写死等于把这个功能做成坏的
+  webSearch: 'bing',
   // 空串 = 没开同步。不猜一个「像那么回事」的目录：同步涉及把阅读记录写到
   // 用户自己的网盘里去，必须是用户明确选了一个目录才开始
   syncDir: '',
