@@ -24,15 +24,18 @@
  * height / padding）整条搬过来、再把宽度钉回源 html 实际在用的宽度，列宽与断行就自动一致。
  * 节点那条连搬都不用搬 —— 节点自带全部布局。
  *
- * 位置都是量出来的，不另算一套：抄源元素的 `getBoundingClientRect()`，减去 host 的矩形。
- * 那个值已经含了 foliate 的横向滚动（foliate 的分栏就是 `#container.scrollLeft`）、
- * 居中的偏移、版心外白边，而 `getBoundingClientRect` 不会被滚动祖先裁掉 ——
- * 正好是要的那个「源相对纸面」的偏移。
+ * 位置都是量出来的，不另算一套：抄源元素的 `getBoundingClientRect()`，减去
+ * **可视窗口**的矩形。那个值已经含了 foliate 的横向滚动（foliate 的分栏就是
+ * `#container.scrollLeft`）、居中的偏移、版心外白边，而 `getBoundingClientRect`
+ * 不会被滚动祖先裁掉 —— 正好是要的那个「源相对窗口」的偏移。
  *
- * ⚠️ iframe 路线的复印件**自己只有一页纸那么大**（宽高 = host 的盒子），整条分栏靠
+ * ⚠️ iframe 路线的复印件**只有「可视窗口」那么大**（宽高 = 夹住源 iframe 的那层
+ * `overflow: hidden` 的盒子，foliate 那边 ≈1099×689），整条分栏靠
  * `<html>` 上的 translate 挪进来。别改回"把整条分栏的 iframe 摆进去、靠祖先裁"：
  * 那种做法在 `.flip` 变成合成层那一帧裁切会晚一帧，漏出纸右边紧邻的那一列
  * （= 下一幅的左页），正是主人报的"点击的侧边闪出半列字"。详见 syncFrame()。
+ * ⚠️ 同理也**别改回"窗口 = 纸（host）"**：纸比阅读窗口宽（见 visibleRectOf 的注释），
+ * 拿纸当窗口，复印件两头就会各多出一条邻页的边。
  *
  * ⚠️ 唯一一件**不能只靠抄样式解决**的事：内核模式。
  * iframe 自己那份 `about:blank` 是 **BackCompat（怪异模式）**，而书页是
@@ -51,6 +54,44 @@
  * 但在页缘上这一点点正好决定「相邻那列会不会漏进来一条」。
  */
 const fix = (v: number): number => Math.round(v * 1000) / 1000
+
+/**
+ * 源的「可视窗口」：源矩形与**所有**裁切祖先矩形的交集。
+ *
+ * ⚠️ **不能「找到第一层裁切祖先就停」**（上一版就是这么写的，真机实锤翻车）：
+ * foliate 的分栏内容里也藏着 overflow ≠ visible 的包装层，而它**在滚动内容里面**、
+ * 跟着分栏一起被滚走 —— 2026-09-29 真机诊断：`副本@(-17558,81) 34046×689`，
+ * 复印件被摆到离纸 17558px 的屏幕外、宽 34046（槽只有 1278），就是因为它把那个
+ * 会移动的包装层当成了窗口。而真正裁内容的那层（`#container` 的裁切盒）反而
+ * 没被用上。
+ *
+ * 改成**逐层求交集**，这在定义上就是对的：一个元素的可见区域 = 它自己的矩形
+ * ∩ 每一层裁切祖先的矩形。滚动内容里那层包装层就算被算进来也无害 —— 它
+ * 几何上包着整个 iframe，交集不会被它缩小；真正裁内容的那层一定会参与。
+ * 全部算完后**再与纸（host）求一次交集**兜底：万一哪个引擎根本没裁
+ * （交集 = 整条分栏），至少复印件不会比纸还大。
+ */
+function visibleRectOf(el: HTMLElement, limit: DOMRect): DOMRect {
+  let vis = el.getBoundingClientRect()
+  let cur = el.parentElement
+  while (cur && vis.width > 0 && vis.height > 0) {
+    const s = getComputedStyle(cur)
+    if (s.overflowX !== 'visible' || s.overflowY !== 'visible') {
+      const r = cur.getBoundingClientRect()
+      const left = Math.max(vis.left, r.left)
+      const top = Math.max(vis.top, r.top)
+      const right = Math.min(vis.right, r.right)
+      const bottom = Math.min(vis.bottom, r.bottom)
+      vis = new DOMRect(left, top, right - left, bottom - top)
+    }
+    cur = cur.parentElement
+  }
+  const left = Math.max(vis.left, limit.left)
+  const top = Math.max(vis.top, limit.top)
+  const right = Math.min(vis.right, limit.right)
+  const bottom = Math.min(vis.bottom, limit.bottom)
+  return new DOMRect(left, top, right - left, bottom - top)
+}
 
 /**
  * 把 canvas 的**位图**搬过去。
@@ -150,12 +191,15 @@ export class PageMirror {
     const srcDoc = source.contentDocument
     if (!srcDoc) return
 
-    // 先把这三个数量出来。它们与布局无关，量完就能定下来。
+    // 先把这几个数量出来。它们与布局无关，量完就能定下来。
     const box = host.getBoundingClientRect()
     const r = source.getBoundingClientRect()
-    // 分栏被滚走了多少（负）—— 复印件照这个量把整条分栏挪进纸里
-    const x = fix(r.left - box.left)
-    const y = fix(r.top - box.top)
+    /* 复印的窗口 = 源真正能看见的那一块（所有裁切祖先的交集 ∩ 纸），
+       不是整张纸、更不是分栏里某层会跟着滚的包装盒（见 visibleRectOf 的注释）。 */
+    const winRect = visibleRectOf(source, box)
+    // 分栏被滚走了多少（负）—— 复印件照这个量把整条分栏挪进窗口里
+    const x = fix(r.left - winRect.left)
+    const y = fix(r.top - winRect.top)
     const stripW = source.clientWidth
 
     if (this.from !== srcDoc || this.stripW !== stripW) {
@@ -164,23 +208,24 @@ export class PageMirror {
       this.from = srcDoc
     }
 
-    /* ★ 复印件**只有一页纸那么大**。
+    /* ★ 复印件**只有「可视窗口」那么大**（不是整张纸 —— 纸比窗口宽，
+       见 visibleRectOf 的注释；也不是整条分栏 —— 那是更早的版本）。
        早先是把整条分栏（几千 px 宽）的 iframe 摆在纸里、靠祖先 `.flip` 的
        `overflow: hidden` 裁掉。问题是那一刻 `.flip` 刚要变成合成层
        （`will-change`），裁切会晚一帧生效 —— 漏出来的正是纸右边**紧邻的那一列**，
        也就是下一幅的左页，看着就是"点击的侧边闪出半列字"。
 
-       改成 iframe 自己就是一页纸那么大：内容由 iframe **自带的**替换元素裁切兜住，
+       改成 iframe 自己就是窗口那么大：内容由 iframe **自带的**替换元素裁切兜住，
        它属于元素自己的绘制范围，不依赖任何祖先层的裁切时机 —— 结构上就漏不出来了。
        整条分栏靠 html 上的 translate 挪进来（见下），列宽则由钉住的宽度保住。 */
-    mirror.style.width = `${fix(box.width)}px`
-    mirror.style.height = `${fix(box.height)}px`
-    mirror.style.left = '0px'
-    mirror.style.top = '0px'
+    mirror.style.width = `${fix(winRect.width)}px`
+    mirror.style.height = `${fix(winRect.height)}px`
+    mirror.style.left = `${fix(winRect.left - box.left)}px`
+    mirror.style.top = `${fix(winRect.top - box.top)}px`
 
     // 每页都要重设：这就是"分栏滚到哪儿"，翻一页换一个值。
-    // ⚠️ 这个量**落在纸里面**（是 `translate`，不是 iframe 的 `left`）——
-    // 复印件自己只有一页纸那么大，整条分栏全靠它挪进来。
+    // ⚠️ 这个量**落在窗口里面**（是 `translate`，不是 iframe 的 `left`）——
+    // 复印件自己只有窗口那么大，整条分栏全靠它挪进来。
     mirror.contentDocument?.documentElement.style.setProperty(
       'transform', `translate(${x}px, ${y}px)`)
   }

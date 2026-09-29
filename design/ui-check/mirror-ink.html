@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>纸面上到底有没有墨 —— 真机时序 + 真主题变量</title>
+<!-- ★ 引真样式表，并且**挂上 data-theme**。
+     ⚠️ 上一版样张（page-node-mirror.html）没设 data-theme，于是 `--reader-bg`
+     等主题令牌全是空的：`.book-frame` / `.flip-front` 的背景色统统失效，
+     纸是**透明**的。那种状态下量"克隆体摆得对不对"还成立（几何与颜色无关），
+     但**不能**用来判断"纸面上看不看得见东西"。
+     这一版把颜色也拉到真机上，判据才作数。 -->
+<link rel="stylesheet" href="../../src/styles.css">
+<style>
+  body { margin: 0; background: #777; font: 11px/1.4 monospace; }
+  .row { display: flex; gap: 12px; padding: 10px 10px 0; }
+  .cap { background: #111; color: #eee; padding: 3px 6px; }
+  pre { margin: 10px; background: #111; color: #0f0; padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="row">
+  <div>
+    <div class="cap">A · 真机时序：sync 时 idle=true，之后才置 false</div>
+    <div class="book-frame" id="frameA" style="width: 560px; height: 380px">
+      <div class="reader-host" id="hostA" style="top: 0"></div>
+      <span class="flip" id="flipA" data-dir="next" data-phase="0" data-idle="true">
+        <span class="flip-face flip-front"><span class="flip-page" id="pageA"></span></span>
+      </span>
+    </div>
+  </div>
+  <div>
+    <div class="cap">B · 旧样张时序：sync 时就已经 idle=false</div>
+    <div class="book-frame" id="frameB" style="width: 560px; height: 380px">
+      <div class="reader-host" id="hostB" style="top: 0"></div>
+      <span class="flip" id="flipB" data-dir="next" data-phase="0" data-idle="false">
+        <span class="flip-face flip-front"><span class="flip-page" id="pageB"></span></span>
+      </span>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div>
+    <div class="cap">C · 阴性对照：根本不调 sync（纸上必然空）</div>
+    <div class="book-frame" id="frameC" style="width: 560px; height: 380px">
+      <div class="reader-host" id="hostC" style="top: 0"></div>
+      <span class="flip" id="flipC" data-dir="next" data-phase="0" data-idle="false">
+        <span class="flip-face flip-front"><span class="flip-page" id="pageC"></span></span>
+      </span>
+    </div>
+  </div>
+</div>
+<pre id="probe">…</pre>
+
+<script>
+  const trace = (e) => {
+    const p = document.getElementById('probe')
+    if (p.textContent === '…') p.textContent = ''
+    p.textContent += `\n[错] ${e.message || e.reason || e.error || e.type || e}\n${(e.error || {}).stack || ''}`
+  }
+  addEventListener('error', trace, true)
+  addEventListener('unhandledrejection', trace)
+</script>
+
+<script type="module">
+import { PageMirror } from './pageMirror.bundle.js'
+
+const out = []
+const say = (s) => { out.push(s); document.getElementById('probe').textContent = out.join('\n') }
+say('① 脚本起来了')
+
+/* 等真样式表生效。判据取 `.book-frame` 的 position —— 只有 styles.css 才有这条。 */
+const frameA = document.getElementById('frameA')
+for (let i = 0; i < 50 && getComputedStyle(frameA).position !== 'relative'; i += 1) {
+  await new Promise((r) => setTimeout(r, 10))
+}
+const styled = getComputedStyle(frameA).position === 'relative'
+say(`② styles.css ${styled ? '已生效' : '**没进来**（下面全部不作数）'}`)
+say(`   data-theme = ${document.documentElement.dataset.theme} · --reader-bg = "${getComputedStyle(frameA).getPropertyValue('--reader-bg').trim()}"`)
+say(`   .flip-front 的 background-color 实际算出来 = ${getComputedStyle(document.querySelector('#flipA .flip-front')).backgroundColor}`)
+
+const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } }
+
+/* 造一份与 TxtReader 同构的正文：.txt-columns > .txt-clip > .txt-columns-inner > .txt-body */
+const COLS = 2, TEXT_W = 250, GUTTER = 30
+const CONTENT_W = TEXT_W * COLS + GUTTER * (COLS - 1)
+const STEP = (TEXT_W + GUTTER) * COLS
+const paras = Array.from({ length: 120 }, (_, i) =>
+  `<p style="margin:0 0 0.65em;font-size:14px;line-height:1.75;text-indent:2em">第 ${String(i + 1).padStart(3, '0')} 段 · 这是用来占位的正文，重复几个字把一列撑满。</p>`).join('')
+
+function fill(host) {
+  host.innerHTML =
+    `<div class="txt-columns" style="padding-top:20px;padding-bottom:20px">
+       <div class="txt-clip" style="width:${CONTENT_W}px">
+         <div class="txt-columns-inner"
+              style="width:${CONTENT_W}px;column-width:${TEXT_W}px;column-gap:${GUTTER}px;transform:translateX(-${STEP}px)">
+           <div class="txt-body">${paras}</div>
+         </div>
+       </div>
+     </div>`
+  return host.querySelector('.txt-clip')
+}
+
+/**
+ * 量「纸面上有没有墨」。
+ *
+ * ⚠️ 判据**不能**只看矩形对齐 —— 克隆体在 DOM 里、布局全对、却一个像素都没画出来，
+ * 对齐量测照样报 0.000px。这里改用**命中测试**逐点问：这一点最上层是谁？
+ * 落进 `.flip-page` 里的点数就是「纸面能看见的覆盖率」。
+ * 命中测试会同时尊重 visibility、clip、层叠顺序，正是"看不看得见"这件事的直接判据。
+ */
+function inkCover(el) {
+  const r = el.getBoundingClientRect()
+  let hit = 0, n = 0
+  for (let y = r.top + 4; y < r.bottom - 4; y += 9) {
+    for (let x = r.left + 4; x < r.right - 4; x += 9) {
+      n += 1
+      const top = document.elementFromPoint(x, y)
+      if (top && el.contains(top)) hit += 1
+    }
+  }
+  return { hit, n }
+}
+
+/* ---------- A：真机时序 ---------- */
+const pageA = document.getElementById('pageA')
+const srcA = fill(document.getElementById('hostA'))
+const mirrorA = new PageMirror()
+mirrorA.sync(pageA, srcA)                       // ← 此刻 flipA 还是 data-idle="true"
+const cloneA = pageA.firstElementChild
+document.getElementById('flipA').dataset.idle = 'false'   // ← flushSync 之后的那一帧
+await new Promise((r) => setTimeout(r, 60))
+
+/* ---------- B：旧样张时序 ---------- */
+const pageB = document.getElementById('pageB')
+const srcB = fill(document.getElementById('hostB'))
+const mirrorB = new PageMirror()
+mirrorB.sync(pageB, srcB)                       // ← 此刻 flipB 已经是 data-idle="false"
+const cloneB = pageB.firstElementChild
+await new Promise((r) => setTimeout(r, 60))
+
+/* ---------- C：阴性对照（不调 sync） ---------- */
+const pageC = document.getElementById('pageC')
+fill(document.getElementById('hostC'))
+await new Promise((r) => setTimeout(r, 60))
+
+say('')
+say('===== 克隆体本身 =====')
+const dump = (name, clone) => {
+  if (!clone) { say(`${name}：**没有克隆体**`); return }
+  const cs = getComputedStyle(clone)
+  say(`${name}：${clone.tagName}.${clone.className} · left ${clone.style.left} · top ${clone.style.top} · ${clone.style.width} × ${clone.style.height}`)
+  say(`        display ${cs.display} · position ${cs.position} · visibility ${cs.visibility} · opacity ${cs.opacity}`)
+  say(`        实际盒子 ${box(clone).w.toFixed(1)} × ${box(clone).h.toFixed(1)}`)
+}
+dump('A', cloneA)
+dump('B', cloneB)
+
+say('')
+say('===== 纸面覆盖率（命中测试；分子=落在 .flip-page 内的采样点）=====')
+const ia = inkCover(pageA), ib = inkCover(pageB), ic = inkCover(pageC)
+const pct = (o) => (o.n ? ((o.hit / o.n) * 100).toFixed(1) : '0') + '%'
+say(`A 真机时序：${ia.hit} / ${ia.n} = ${pct(ia)}`)
+say(`B 旧样张时序：${ib.hit} / ${ib.n} = ${pct(ib)}`)
+say(`C 无复印件（对照）：${ic.hit} / ${ic.n} = ${pct(ic)}`)
+
+say('')
+const good = ia.hit + 5 >= ib.hit && ib.hit > ic.hit + 20
+say(`结论：A 与 B ${good ? '一致且都明显高于对照 ✅（说明"sync 时是否已可见"不是原因）' : '**不一致** ❗ 差异就在这里'}`)
+say(`      C（对照）为 ${pct(ic)} —— 它必须接近 0，否则这套探针本身不灵敏`)
+
+document.title = 'done'
+</script>
+</body>
+</html>

@@ -77,9 +77,13 @@ function knob(v: number, at0: number, at100: number, atDefault: number): number 
 }
 
 /**
- * 提亮的起跑线：**路程**走到这里才开始长（见 styles.css 的 `flip-sheen-grow`）。
- * 取 2/3 是因为这条曲线是 easeOut 型 —— 到 2/3 路程时纸已经走掉大半，
- * 剩下的正是"差不多要滑出去"那一截。
+ * 提亮的起跑线：**路程**走到这里才开始长。
+ *
+ * ⚠️ **当前未接线**（2026-09-29 起）。提亮档位改成了固定的三个百分比
+ * （起滑 0 / 半程 50% / 快滑出 90%，写死在 styles.css 的 `flip-sheen-grow`），
+ * 不再按曲线反推毫秒，所以这条与下面的 `flipTimeAt()` 现在都没有调用点。
+ * 留着是因为"路程 ↔ 时间"的换算本身是通用的，将来要再用得上；
+ * 谁要用先想清楚为什么不用现成的那三个百分比。
  */
 export const SHEEN_AT = 2 / 3
 
@@ -133,7 +137,8 @@ export function flipProgress(ease: Ease4, time: number): number {
   return bez(ease[1], ease[3], t)
 }
 
-/** 位移进度（0~1）→ 时间（0~1）。反向用：把"路程走到哪儿"换算成"第几毫秒" */
+/** 位移进度（0~1）→ 时间（0~1）。反向用：把"路程走到哪儿"换算成"第几毫秒"
+ *  ⚠️ 与上面的 `SHEEN_AT` 一样，**当前没有调用点**（2026-09-29 提亮改成固定档位）。 */
 export function flipTimeAt(ease: Ease4, progress: number): number {
   return solve((k) => flipProgress(ease, k), clamp(progress, 0, 1))
 }
