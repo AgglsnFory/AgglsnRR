@@ -4272,6 +4272,17 @@ select:focus {
   border-bottom: 1px solid var(--border);
 }
 
+/* 三个动作按钮（写笔记 / 问 AI / 网上探索）+ 关闭，绑成一个不拆的组。
+   否则 `.sel-actions` 一行放不下（内容区 310px < 354px）触发折行时，
+   关闭按钮会被 `margin-left:auto` 推到独占一行 —— 主人要求它和三个动作同排。
+   `flex:none` 防止整组被外层压缩；组内部用更小的 gap 把三按钮间距收窄。 */
+.sel-act-group {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
 .sel-label {
   flex: none;
   font-size: 11px;
@@ -4287,7 +4298,7 @@ select:focus {
 
 .sel-act {
   height: 22px;
-  padding: 0 9px;
+  padding: 0 7px;
   border-radius: 6px;
   font-size: 12px;
   color: var(--fg-muted);
@@ -4301,7 +4312,6 @@ select:focus {
 
 .sel-close {
   flex: none;
-  margin-left: auto;
   width: 18px;
   height: 18px;
   line-height: 1;

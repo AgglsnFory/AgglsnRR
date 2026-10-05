@@ -61,23 +61,39 @@ const MIME: Record<string, string> = {
  * ⚠️ 三个数里任何一个拿不到（滚动模式、还没排完版、`linear="no"` 的节）就返回
  * undefined —— 页脚会退回显示百分比，而不是显示一个编出来的页码。
  */
-function pagePos(view: any, detail: any, fallbackCols: number): PagePos | undefined {
+function pagePos(
+  view: any,
+  detail: any,
+  fallbackCols: number,
+  secPages?: Map<number, number>,
+): PagePos | undefined {
   const { renderer, book } = view ?? {}
+  if (!book?.sections?.length) return undefined
+
+  // ⚠️ foliate 的两个刻度都是「单 section 内部」语义，不是全书：
+  //   renderer.page  —— 当前章内屏号，**0 起**，但前置 padding 屏为 0、正文从 1 开始；
+  //                      有效正文屏范围是 1..pages-2（pages-2 是末正文屏，pages-1 是后置 padding）。
+  //   renderer.pages —— 分页模式下 = 内容屏数 **+2**（expand() 前后各留一屏 padding）；
+  //                      滚动模式下不含 +2（expand() 不额外留 padding）。
+  // 每翻到一章 page 重新从 0 计。要拼出「全书绝对页码」必须按 detail.index 把前面各章累加。
   const screens = renderer?.pages
   const screen = renderer?.page
-  if (!book?.sections?.length) return undefined
   if (!Number.isFinite(screens) || screens < 1) return undefined
   if (!Number.isFinite(screen) || screen < 0) return undefined
 
-  // 过滤口径跟 foliate 的 SectionProgress 保持一致：不分页的节不参与折算
+  // 不分页的节（linear==='no'）不参与折算，与 foliate 的 SectionProgress 口径一致
   const sizes = book.sections.map((s: any) => (s?.linear !== 'no' && s?.size > 0 ? s.size : 0))
+  // ⚠️ foliate 的 view 在 #onRelocate 里把 progress（含 section:{current,total}）摊进 relocate 的
+  //    detail，而 `index` 只是 #onRelocate 的**内部参数、没有摊进 detail** → `detail.index` 永远是
+  //    undefined。真实章节索引是 `detail.section.current`（来自 progress 的 section 子对象）。
+  //    2026-09-30 踩过坑：误写成 detail.index，导致 here 恒为 0、跨章从不累加、每章从头编页码。
   const here = detail?.section?.current ?? 0
-  const size = sizes[here] ?? 0
-  const whole = sizes.reduce((a: number, b: number) => a + b, 0)
-  if (!size || !whole) return undefined
+  if (here < 0 || here >= sizes.length) return undefined
 
-  const total = Math.max(1, Math.round((screens * whole) / size))
-  const before = sizes.slice(0, here).reduce((a: number, b: number) => a + b, 0)
+  // 当前章有效屏数：分页模式减掉前后两屏 padding（最可靠的一手数据）；滚动模式不含 padding，直接用。
+  const hereEff = renderer?.scrolled ? screens : screens - 2
+  if (hereEff < 1) return undefined
+
   /**
    * 一屏几列，优先用 foliate 自己算出来的那个数。
    *
@@ -89,11 +105,56 @@ function pagePos(view: any, detail: any, fallbackCols: number): PagePos | undefi
    * 的值**（对开看完切到滚动 → 页脚会冒出两个数字）。
    */
   const unit = renderer?.scrolled ? 1 : Number(renderer?.columnCount) || fallbackCols
-  // 幅号（0 起）→ 列号：一屏 unit 列，所以整屏整体平移
-  const screenNo = Math.min(total - 1, Math.floor((before / size) * screens) + screen)
-  return {
-    pages: Array.from({ length: unit }, (_, i) => Math.min(total * unit, screenNo * unit + i + 1)),
+
+  // 全局基准密度 = 已渲染章节「真实有效屏数 / 真实字节」的平均值。
+  // 用它估算「还没翻到过的章节」的幅数，而**不是**拿当前这一章的密度去外推前后每一章。
+  // 全局密度只随「读过的章节变多」微调，跟你此刻停在第几章无关 —— 顺序翻页章界完全连续，跳读才轻微不连续。
+  let knownPages = 0
+  let knownSize = 0
+  for (let k = 0; k < sizes.length; k++) {
+    const pk = secPages?.get(k)
+    if (pk && pk > 0 && sizes[k] > 0) {
+      knownPages += pk
+      knownSize += sizes[k]
+    }
   }
+  const density = knownSize > 0 ? knownPages / knownSize : hereEff / (sizes[here] || 1)
+
+  // 节前累加：前面各章有效屏数（真实缓存优先，否则密度估算）。
+  let before = 0
+  for (let k = 0; k < here; k++) {
+    const pk = secPages?.get(k)
+    before += pk && pk > 0 ? pk : density * sizes[k]
+  }
+  // 当前绝对屏号（0 起）= 节前幅数 + 当前章内屏号（screen 是 foliate page：1 起正文屏，故 -1 转 0 起）。
+  const absScreen0 = before + (screen - 1)
+
+  // 全书总有效屏数：各章真实或估算累加。读到哪算到哪（跟 Apple Books 一致）；
+  // 「当前页号」因是真实累加而永不跳，total 只影响右上角「共 N 页」的显示精度。
+  let total = 0
+  for (let k = 0; k < sizes.length; k++) {
+    const pk = secPages?.get(k)
+    total += pk && pk > 0 ? pk : density * sizes[k]
+  }
+  total = Math.max(1, Math.round(total))
+
+  const cur0 = Math.max(0, Math.floor(absScreen0))
+  // 对开每屏铺两页，全书总页码 = 总屏数 ×2；单页每屏一页，总页码 = 总屏数。
+  // ⚠️ 截断用的上限必须跟 unit 对齐，否则对开末段会被错截到「总屏数」、右页塌成偶数。
+  const totalPages = unit === 2 ? total * 2 : total
+  let pages: number[]
+  if (unit === 2) {
+    // 印刷书铁律：右页（屏幕右侧 = 第二列）为奇（单）数页，左页（第一列）为偶（双）数页。
+    // foliate 对开每翻一屏 page+1 但铺两列 → 绝对页号 ×2：左 = 2·cur0、右 = 2·cur0+1。
+    // 首屏 cur0=0 时左页 = 0（封面 / 扉页占着左侧、非正文），只标右页 1 —— 与「第一页永远单页在右」一致。
+    const left = 2 * cur0
+    const right = 2 * cur0 + 1
+    pages = [Math.min(totalPages, left), Math.min(totalPages, right)]
+  } else {
+    // 单页模式没有左右之分，绝对屏号 +1 即为页码（1、2、3…）。
+    pages = Array.from({ length: unit }, (_, i) => Math.min(totalPages, cur0 * unit + i + 1))
+  }
+  return { pages }
 }
 
 function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
@@ -154,6 +215,14 @@ export default function FoliateReader({
   const hookedDocs = useRef(new WeakSet<Document>())
   /** 已经挂过划词监听的书页 document */
   const hookedSel = useRef(new WeakSet<Document>())
+  /** 每章渲染出来后真实的有效屏数（renderer.pages - 2），按 foliate 的 `detail.index` 索引。
+      翻页时按章真实累加，跨章页码才连续 —— 否则用「当前章密度外推前面每一章」
+      会在章界跳变。见 `pagePos`。 */
+  const secPages = useRef<Map<number, number>>(new Map())
+  // 换书时清空累加缓存（同一组件实例复用、只换了 book prop 的情况）
+  useEffect(() => {
+    secPages.current.clear()
+  }, [book?.id])
 
   /** 当前要画在书上的批注。换章之后要重放，所以得留着 */
   const paintItems = useRef<PaintItem[]>([])
@@ -448,10 +517,21 @@ export default function FoliateReader({
             chapter: detail.tocItem?.label ?? null,
             percent: Number(detail.fraction) || 0,
           }
+          // 记下这一章渲染出来的真实有效屏数 —— pagePos 据此把各章真实累加，跨章页码才连续。
+          // ⚠️ 真实章节索引是 `detail.section.current`（progress 的子对象），`detail.index` 是
+          //    #onRelocate 的内部参数、**没有摊进 detail**，用它一律 undefined → 缓存写不进去。
+          // renderer.pages 在分页模式比有效屏数多 2（前后各一屏 padding）、滚动模式不多，要区分。
+          const sec = detail.section?.current
+          const pg = view.renderer?.pages
+          const scrolled = view.renderer?.scrolled
+          const eff = Number.isFinite(pg) ? (scrolled ? pg : pg - 2) : 0
+          if (typeof sec === 'number' && sec >= 0 && eff > 0) {
+            secPages.current.set(sec, eff)
+          }
           cbRef.current.onProgress(
             cfiOf(detail),
             Number(detail.fraction) || 0,
-            pagePos(view, detail, frameRef.current.cols),
+            pagePos(view, detail, frameRef.current.cols, secPages.current),
           )
         })
 

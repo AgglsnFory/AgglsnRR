@@ -1686,7 +1686,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 }
               >
                 {pagePos.pages.map((n, i) => (
-                  <span key={i}>{n}</span>
+                  <span key={i}>{n > 0 ? n : ''}</span>
                 ))}
               </div>
             )}
@@ -1729,43 +1729,63 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                     />
                   ))}
                   <span className="sel-sep" />
-                  <button className="sel-act" onClick={startNoteFromSelection}>
-                    写笔记
-                  </button>
+                  <div className="sel-act-group">
+                    <button className="sel-act" onClick={startNoteFromSelection}>
+                      写笔记
+                    </button>
+                    <button
+                      className="sel-act"
+                      onClick={askAi}
+                      title={
+                        prefs.aiBase
+                          ? '就着这段文字问 AI'
+                          : '还没配置 —— 点了会告诉你去哪儿填'
+                      }
+                    >
+                      问 AI
+                    </button>
+                    <button
+                      className="sel-act"
+                      onClick={exploreWeb}
+                      title={`用${webEngine.label}搜索这段文字`}
+                    >
+                      网上探索
+                    </button>
+                    <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
+                      ×
+                    </button>
+                  </div>
                 </>
               ) : (
                 // PDF 是画布光栅化、TXT 是自研渲染，两者都给不出 CFI 定位。
                 // 直说，而不是给一个按下去没反应的按钮。
-                <span className="sel-label">这个格式还不支持划线</span>
+                <>
+                  <span className="sel-label">这个格式还不支持划线</span>
+                  <div className="sel-act-group">
+                    <button
+                      className="sel-act"
+                      onClick={askAi}
+                      title={
+                        prefs.aiBase
+                          ? '就着这段文字问 AI'
+                          : '还没配置 —— 点了会告诉你去哪儿填'
+                      }
+                    >
+                      问 AI
+                    </button>
+                    <button
+                      className="sel-act"
+                      onClick={exploreWeb}
+                      title={`用${webEngine.label}搜索这段文字`}
+                    >
+                      网上探索
+                    </button>
+                    <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
+                      ×
+                    </button>
+                  </div>
+                </>
               )}
-              {/* 「问 AI」放在锚点分支**外面**：它只要有一段选中的文字就能问，
-                  不需要 CFI 定位 —— 所以 PDF / TXT 上它照样在，
-                  和高亮 / 写笔记那两个的可用范围本来就不一样 */}
-              <button
-                className="sel-act"
-                onClick={askAi}
-                title={
-                  prefs.aiBase
-                    ? '就着这段文字问 AI'
-                    : '还没配置 —— 点了会告诉你去哪儿填'
-                }
-              >
-                问 AI
-              </button>
-              {/* 「网上探索」与「问 AI」是同一类动作（把这段文字送出去），
-                  区别只是送去哪儿：一个问模型、一个问整个互联网。
-                  查典故出处、看这本书之外的说法，本地词典和模型都给不了 ——
-                  所以它和「问 AI」一样放在锚点分支**外面**，PDF / TXT 上照样在 */}
-              <button
-                className="sel-act"
-                onClick={exploreWeb}
-                title={`用${webEngine.label}搜索这段文字`}
-              >
-                网上探索
-              </button>
-              <button className="sel-close" onClick={() => setSel(null)} aria-label="关闭">
-                ×
-              </button>
             </div>
             <div className="dict-head">
               <span className="dict-word">{sel.word}</span>
