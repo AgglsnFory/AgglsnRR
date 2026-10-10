@@ -37,8 +37,18 @@ pub fn unescape(s: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let tail = &rest[amp..];
-        // 实体最长 32 字符（&#x1F600; 这类），超出就不是实体
-        let window = &tail[..tail.len().min(34)];
+        // 实体最长 32 字符（&#x1F600; 这类），超出就不是实体。
+        // **必须按字符边界切**：直接 `&tail[..34]` 在中文正文上会 panic
+        // （`&` 后跟≥34 字节且第 34 字节落进多字节字符中间，如「AT&T 是一家中…」），
+        // 而这条路径 HTML/MD/TXT 阅读、扫书库提 EPUB 书名、建全文索引都会走到。
+        let want = tail.len().min(34);
+        let cut = tail
+            .char_indices()
+            .take_while(|(i, _)| *i < want)
+            .last()
+            .map(|(i, ch)| i + ch.len_utf8())
+            .unwrap_or(0);
+        let window = &tail[..cut];
         let Some(semi) = window.find(';') else {
             out.push('&');
             rest = &tail[1..];
@@ -338,4 +348,69 @@ pub fn md_to_text(src: &str) -> String {
     }
 
     normalize(&unescape(&out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回归：`unescape` 取实体窗口时按**字节**切，中文正文上必 panic。
+    ///
+    /// 起因是 `let window = &tail[..tail.len().min(34)]` —— 34 不保证落在
+    /// UTF-8 字符边界上。`&` 后只要跟够长的中文，第 34 字节就会落进
+    /// 多字节字符中间，`&str` 切片直接 panic：
+    /// `end byte index 34 is not a char boundary; it is inside '中' (bytes 33..36)`。
+    ///
+    /// 这条路径**不需要畸形输入**：HTML/MD/TXT 正文里有 `&`、
+    /// EPUB 的 `dc:title` / `dc:author` 里有 `&`，
+    /// 于是「打开书」和「扫书库 / 建全文索引」都会撞上。
+    #[test]
+    fn unescape_amp_before_long_cjk_never_panics() {
+        for n in 1..=20 {
+            let body = "中".repeat(n);
+            let input = format!("AT&T{body}");
+            // 关键：只要不 panic 就算过；输出内容另有下面的用例盯着
+            let _ = unescape(&input);
+
+            // 顺带盯住「& 后不接分号」这条分支：原样保留，不能把 & 吃掉
+            assert_eq!(unescape(&input), input, "n={n}");
+        }
+    }
+
+    /// 窗口边界上下两侧：让 34 字节正好切在汉字中间，以及整串都是多字节。
+    #[test]
+    fn unescape_window_edge_is_char_boundary() {
+        // '&' + 11 个 ASCII + 中文：第 34 字节正好落在第一个 '中' 里
+        let input = "&abcdefghijk中中中中中";
+        let _ = unescape(input);
+
+        // '&' 紧跟长中文，一样不能炸
+        let input2 = format!("&{}", "中".repeat(50));
+        assert_eq!(unescape(&input2), input2);
+
+        // 极短串
+        assert_eq!(unescape("&;"), "&;");
+        assert_eq!(unescape(""), "");
+        assert_eq!(unescape("纯中文没有&号"), "纯中文没有&号");
+    }
+
+    /// 正常实体仍要正确还原（别把修复做过头）。
+    #[test]
+    fn unescape_decodes_normal_entities() {
+        assert_eq!(unescape("&amp;"), "&");
+        assert_eq!(unescape("&lt;p&gt;"), "<p>");
+        assert_eq!(unescape("&#x1F600;"), "\u{1F600}");
+        assert_eq!(unescape("&#65;"), "A");
+        assert_eq!(unescape("中文&amp;English"), "中文&English");
+        assert_eq!(unescape("&thinsp;"), "\u{2009}");
+    }
+
+    #[test]
+    fn html_to_text_strips_script_and_keeps_cjk() {
+        let html = "<p>第一段&amp;第二段</p><script>alert('x')</script><p>中中中中中</p>";
+        let out = html_to_text(html);
+        assert!(!out.contains("alert"), "script 内容不该进正文");
+        assert!(out.contains('&'), "& 应被还原成 &");
+        assert!(out.contains("中中中中中"));
+    }
 }

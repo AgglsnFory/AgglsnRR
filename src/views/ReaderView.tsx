@@ -1335,14 +1335,21 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
    * 或者干脆去睡了，都不该算成「今天读了多久」。这件事只有前端知道，后端看不到鼠标，
    * 所以时长从这里给（见 db::add_session 的说明）。
    *
-   * 上报在 effect 的清理里发 —— 关书、切书、关窗都会走到这里。走 IPC 而不是
-   * beforeunload：IPC 是发出去就不管了，不依赖页面还活着。
+   * ⚠️ 上报要发**两次出口**，缺一不可（老注释说「关窗也会走到 cleanup」是错的）：
+   * - 关书 / 切书：React 卸载 → effect cleanup 会跑 ✔
+   * - **点窗口 × 或系统关闭：WebView 直接被销毁，React 根本不卸载** ✘
+   *   光靠 cleanup 的话，读了两小时点一下 ×，这两小时不入统计、进度也停在
+   *   最后一次节流保存处。所以额外挂 `pagehide` + `beforeunload` 兜底。
+   *
+   * 两个出口可能都会触发（关窗时 cleanup 跑不跑、顺序都不保证），
+   * 用 `flushed` 标志保证**只上报一次**，时长不会被记两遍。
    */
   useEffect(() => {
     const startedAt = Date.now()
     const fromPercent = latest.current.percent
     let activeMs = 0
     let lastInput = Date.now()
+    let flushed = false
 
     const bump = () => {
       lastInput = Date.now()
@@ -1351,11 +1358,32 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       // 从别的窗口切回来时立刻算「刚动过」，否则回来后的第一拍会被判成空闲
       if (!document.hidden) bump()
     }
+
+    const flush = () => {
+      if (flushed) return
+      flushed = true
+      const seconds = Math.round(activeMs / 1000)
+      if (seconds < 5) return
+      // IPC 是发出去就不管了，不等它回来 —— 页面可能马上就要消失
+      void api
+        .addReadingSession({
+          bookId: book.id,
+          startedAt,
+          seconds,
+          fromPercent,
+          toPercent: latest.current.percent,
+        })
+        .catch(() => {})
+    }
+
     window.addEventListener('pointermove', bump, { passive: true })
     window.addEventListener('pointerdown', bump, { passive: true })
     window.addEventListener('wheel', bump, { passive: true })
     window.addEventListener('keydown', bump)
     document.addEventListener('visibilitychange', onVisible)
+    // 关窗兜底：`pagehide` 在 WebView 被销毁时更可靠，`beforeunload` 补一道
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', flush)
 
     const timer = window.setInterval(() => {
       // 窗口不可见（最小化、切到别的应用）一律不计
@@ -1371,18 +1399,9 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       window.removeEventListener('wheel', bump)
       window.removeEventListener('keydown', bump)
       document.removeEventListener('visibilitychange', onVisible)
-      const seconds = Math.round(activeMs / 1000)
-      if (seconds >= 5) {
-        void api
-          .addReadingSession({
-            bookId: book.id,
-            startedAt,
-            seconds,
-            fromPercent,
-            toPercent: latest.current.percent,
-          })
-          .catch(() => {})
-      }
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('beforeunload', flush)
+      flush()
     }
   }, [book.id])
 

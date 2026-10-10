@@ -21,7 +21,7 @@ function useCoverUrls(books: Book[]): Record<number, string> {
   const [urls, setUrls] = useState<Record<number, string>>({})
   const inFlight = useRef(new Set<number>())
   const failed = useRef(new Set<number>())
-  const created = useRef<string[]>([])
+  const created = useRef(new Map<number, string>())
   const alive = useRef(true)
 
   useEffect(() => {
@@ -39,7 +39,7 @@ function useCoverUrls(books: Book[]): Record<number, string> {
           }
           if (!alive.current) return
           const url = URL.createObjectURL(new Blob([bytes]))
-          created.current.push(url)
+          created.current.set(book.id, url)
           setUrls((prev) => ({ ...prev, [book.id]: url }))
         } catch {
           /* 单本封面失败不影响书架 —— 它会退回生成的封面 */
@@ -49,13 +49,38 @@ function useCoverUrls(books: Book[]): Record<number, string> {
         }
       })()
     }
+
+    // ⚠️ 回收**这一轮已经不在书架上**的封面。
+    // 原来只在组件卸载时统一 revoke，而 `books` 一变（重新扫描、移除一本、
+    // 切标签页）旧 URL 就再也不管了 —— 每换一次筛选就泄漏一批位图，
+    // 几百本（漫画首图往往不小）压着不放。
+    const live = new Set(books.map((b) => b.id))
+    for (const [id, url] of created.current) {
+      if (!live.has(id)) {
+        URL.revokeObjectURL(url)
+        created.current.delete(id)
+      }
+    }
+    setUrls((prev) => {
+      // 顺带把 state 里那些已撤销的条目也摘掉，避免 map 无限增长
+      const next: Record<number, string> = {}
+      let changed = false
+      for (const [k, v] of Object.entries(prev)) {
+        if (live.has(Number(k))) {
+          next[Number(k)] = v
+        } else {
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
   }, [books])
 
   useEffect(
     () => () => {
       alive.current = false
       created.current.forEach((u) => URL.revokeObjectURL(u))
-      created.current = []
+      created.current.clear()
     },
     [],
   )
@@ -91,6 +116,35 @@ const IconTag = () => (
 
 export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props) {
   const covers = useCoverUrls(books)
+  // 正在等第二次确认的书 id。点第一下「×」只把它点亮，再点一下才真删。
+  const [confirmRemove, setConfirmRemove] = useState<number | null>(null)
+  // 确认态的定时器：过了这个时间自动退回常态，避免「点了一下之后卡在半亮状态」
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const armRemove = (book: Book) => {
+    if (confirmTimer.current) clearTimeout(confirmTimer.current)
+    setConfirmRemove(book.id)
+    confirmTimer.current = setTimeout(() => {
+      setConfirmRemove((cur) => (cur === book.id ? null : cur))
+    }, 4000)
+  }
+
+  const cancelRemove = () => {
+    if (confirmTimer.current) clearTimeout(confirmTimer.current)
+    setConfirmRemove(null)
+  }
+
+  // 卸载时清掉定时器，别让它去 setState 一个已卸载的组件
+  useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current) }, [])
+
+  const handleRemoveClick = (book: Book) => {
+    if (confirmRemove === book.id) {
+      cancelRemove()
+      onRemove(book)
+    } else {
+      armRemove(book)
+    }
+  }
 
   return (
     <div className="grid">
@@ -102,6 +156,16 @@ export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props)
             className="card"
             data-dim={!readable}
             onClick={() => onOpen(book)}
+            /* 键盘可达：原来只有 onClick，div 不可聚焦、也没有 role ——
+               键盘用户**打不开任何一本书**。Enter 与 Space 都触发打开。 */
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpen(book)
+              }
+            }}
             title={`${book.path}\n${humanSize(book.size)}`}
           >
             <div className="card-cover">
@@ -134,14 +198,23 @@ export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props)
                   <IconTag />
                 </button>
                 <button
-                  className="card-tool"
-                  title="从书库移除（不动原文件）"
+                  className="card-tool card-tool-del"
+                  /* 如实说明后果：原文件不动，但**这本上的笔记、高亮、书签、
+                     阅读进度会一起没了**（库里是 ON DELETE CASCADE）。
+                     以前这里写的是「不动原文件」，读起来像是无损失，
+                     而这个 × 只有 10px 大、还紧挨着「标签」按钮。 */
+                  title={
+                    confirmRemove === book.id
+                      ? '再点一次就真的移除（笔记与进度会一起删除）'
+                      : '从书库移除（原文件不动，但这本书的笔记与进度会一起删除）'
+                  }
+                  data-armed={confirmRemove === book.id}
                   onClick={(e) => {
                     e.stopPropagation()
-                    onRemove(book)
+                    handleRemoveClick(book)
                   }}
                 >
-                  ×
+                  {confirmRemove === book.id ? '确定?' : '×'}
                 </button>
               </div>
               {book.percent > 0 && (

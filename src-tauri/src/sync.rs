@@ -72,13 +72,25 @@ const KIND_BOOKTAG: &str = "booktag";
 
 /// 阅读进度。整条是**一个不可拆的事实**（位置和百分比必须一起动），
 /// 所以不像书签那样按 uid 配对，就一个值。
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub locator: Option<String>,
     pub percent: f64,
     /// 这个位置是**什么时候**读到的
     pub at: i64,
+    /// 这条进度来自哪台设备。**只用于合并时的决胜**，不参与业务判断。
+    ///
+    /// 为什么需要它：时间戳是有可能撞的（同一毫秒、或某台机器时钟不准）。
+    /// 一旦撞上，原来靠「后遍历到的赢」决定，而遍历顺序依赖文件系统的
+    /// 枚举顺序 —— 两台机器枚举得不一样就会合并出不同结果，同步永不收敛。
+    /// 把 deviceId 一起拿来比，结果就只取决于内容。
+    ///
+    /// 刻意 `skip_serializing_if`：老设备写出的文件没有这个字段，
+    /// 读出来是空串，空串在字典序里最小，等于「本机这份优先」——
+    /// 与旧行为一致，不会因为升级就让别人的记录突然压过自己的。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
 }
 
 /// 一条可同步的记录 —— 书签与批注共用。
@@ -112,11 +124,15 @@ pub struct Entry {
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<String>,
+
+    /// 来自哪台设备，**只用于合并决胜**。理由同 `Progress::device_id`
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
 }
 
 /// 一本书上的一个标签。标签的身份就是**名字**（库里也是 `COLLATE NOCASE UNIQUE`），
 /// 所以不另立一套 uid，直接用名字当 key。
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TagEntry {
     /// 标签名，保留用户敲的那个写法。key 用的小写形式（两台机器要认得出
@@ -126,6 +142,9 @@ pub struct TagEntry {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub del: Option<i64>,
+    /// 来自哪台设备，**只用于合并决胜**。理由同 `Progress::device_id`
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
 }
 
 /// 一台设备上某本书的同步状态。
@@ -507,6 +526,9 @@ pub fn export(conn: &Connection, device_id: &str, device_name: &str) -> Result<D
                 locator,
                 percent,
                 at,
+                // 写进文件是为了让**别的设备**能在时间戳撞上时
+                // 拿 deviceId 决胜（见 Progress::device_id 的说明）
+                device_id: device_id.to_string(),
             });
         }
 
@@ -638,6 +660,7 @@ pub fn export(conn: &Connection, device_id: &str, device_name: &str) -> Result<D
                             color,
                             chapter,
                             percent,
+                            device_id: device_id.to_string(),
                             at: updated_at,
                             label: None,
                             del: None,
@@ -664,7 +687,15 @@ pub fn export(conn: &Connection, device_id: &str, device_name: &str) -> Result<D
             match dead_at(KIND_BOOKTAG, &booktag_uid(&hash, &name)) {
                 // 墓碑比「加回来」新，就还是删掉的
                 Some(at) if at >= added_at => {
-                    bs.tags.insert(key, TagEntry { name, at, del: Some(at) });
+                    bs.tags.insert(
+                        key,
+                        TagEntry {
+                            name,
+                            at,
+                            del: Some(at),
+                            device_id: device_id.to_string(),
+                        },
+                    );
                 }
                 _ => {
                     bs.tags.insert(
@@ -673,6 +704,7 @@ pub fn export(conn: &Connection, device_id: &str, device_name: &str) -> Result<D
                             name,
                             at: added_at,
                             del: None,
+                            device_id: device_id.to_string(),
                         },
                     );
                 }
@@ -719,6 +751,7 @@ pub fn export(conn: &Connection, device_id: &str, device_name: &str) -> Result<D
                                     name: name.to_string(),
                                     at: *at,
                                     del: Some(*at),
+                                    device_id: device_id.to_string(),
                                 },
                             );
                         }
@@ -775,28 +808,42 @@ pub fn merge(states: &[DeviceState]) -> DeviceState {
             }
 
             if let Some(p) = &bs.progress {
+                // 时间相同按 **deviceId 字典序**决胜（大的赢）。
+                //
+                // ⚠️ 这里原来写的是 `p.at >= cur.at` —— `>=` 意味着「同时间时
+                // 后遍历到的赢」，胜负取决于遍历顺序。而遍历顺序来自上面的
+                // `sort_by`，`sort_by` 是**稳定**排序：deviceId 相同时会退回
+                // 输入顺序 = 文件系统枚举顺序，两台机器可能枚举得不一样 →
+                // 各自合并出不同结果 → 同步不收敛（这是本模块最强调的不变量）。
+                // 把 deviceId 写进比较，结果就与遍历顺序无关了。
                 let take = match &slot.progress {
-                    Some(cur) => p.at >= cur.at,
+                    Some(cur) => {
+                        (p.at, st.device_id.as_str()) >= (cur.at, cur.device_id.as_str())
+                    }
                     None => true,
                 };
                 if take {
-                    slot.progress = Some(p.clone());
+                    let mut p2 = p.clone();
+                    p2.device_id = st.device_id.clone();
+                    slot.progress = Some(p2);
                 }
             }
 
             for (uid, e) in &bs.bookmarks {
-                upsert_entry(&mut slot.bookmarks, uid, e);
+                upsert_entry(&mut slot.bookmarks, uid, e, &st.device_id);
             }
             for (uid, e) in &bs.annotations {
-                upsert_entry(&mut slot.annotations, uid, e);
+                upsert_entry(&mut slot.annotations, uid, e, &st.device_id);
             }
             for (name, t) in &bs.tags {
                 let take = match slot.tags.get(name) {
-                    Some(cur) => t.at >= cur.at,
+                    Some(cur) => (t.at, st.device_id.as_str()) >= (cur.at, cur.device_id.as_str()),
                     None => true,
                 };
                 if take {
-                    slot.tags.insert(name.clone(), t.clone());
+                    let mut t2 = t.clone();
+                    t2.device_id = st.device_id.clone();
+                    slot.tags.insert(name.clone(), t2);
                 }
             }
         }
@@ -805,18 +852,30 @@ pub fn merge(states: &[DeviceState]) -> DeviceState {
     out
 }
 
-/// 同一个 uid 的条目二选一。规则只有一条：**谁的时间新谁说话**。
+/// 同一个 uid 的条目二选一。规则：**时间新的赢；时间相同按 deviceId 字典序决胜**。
 ///
 /// 墓碑（`del`）用什么时间和活记录比，是个容易写错的地方：一条记录的
 /// 「活」时间是 `at`，被删时墓碑换成 `del` 的时间，而**墓碑必须和 `at`
 /// 在同一个尺度上**才能比大小。所以导出时把墓碑也写成 `at = del`，
 /// 这里直接比 `at` 就够了 —— 不需要 `if 是墓碑就特殊处理`。
 /// （真写成两套比较，删掉的东西迟早会被「复活」。）
-fn upsert_entry(map: &mut BTreeMap<String, Entry>, uid: &str, e: &Entry) {
+///
+/// `from_device` 是这条记录来自哪台设备：时间完全相同时用它决胜，
+/// 这样合并结果**只取决于内容**、不取决于文件系统的枚举顺序
+/// （否则两台机器可能合并出不同结果，同步就永远收敛不了）。
+fn upsert_entry(
+    map: &mut BTreeMap<String, Entry>,
+    uid: &str,
+    e: &Entry,
+    from_device: &str,
+) {
     match map.get(uid) {
-        Some(cur) if cur.at > e.at => {}
+        // 已有且对方更弱（时间更早，或同时间但 deviceId 更小）→ 跳过
+        Some(cur) if (cur.at, cur.device_id.as_str()) > (e.at, from_device) => {}
         _ => {
-            map.insert(uid.to_string(), e.clone());
+            let mut e = e.clone();
+            e.device_id = from_device.to_string();
+            map.insert(uid.to_string(), e);
         }
     }
 }
@@ -844,7 +903,22 @@ fn write_state(dir: &Path, st: &DeviceState) -> Result<PathBuf, String> {
     // 而 BTreeMap 的遍历顺序是确定的，所以同一份状态每次写出来逐字节相同，
     // 不会因为「顺序变了」让网盘以为文件改了而白白上传一遍
     let text = serde_json::to_string_pretty(st).map_err(|e| format!("整理状态失败：{e}"))?;
-    fs::write(&tmp, text).map_err(|e| format!("写不进同步目录：{e}"))?;
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("写不进同步目录：{e}"))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| format!("写不进同步目录：{e}"))?;
+        // ⚠️ 必须 sync_all 再 rename。
+        //
+        // 只 write + rename 的话，**掉电/崩溃时 rename 已经生效、内容还在盘上缓存里** ——
+        // 下次开机读到的就是一个 0 字节或半截的文件，serde 直接解析失败，
+        // 而那一轮本机的全部改动就此**静默丢失**（只在 problems 里留一句）。
+        // 同步目录常是网盘（还会自己搞文件锁），这条不能省。
+        f.sync_all().map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("落盘失败（同步盘可能不支持）：{e}")
+        })?;
+    }
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("改名失败（同步目录可能只读或被占用）：{e}")
@@ -864,6 +938,13 @@ pub fn read_states(dir: &Path) -> Result<(Vec<DeviceState>, Vec<String>), String
             continue;
         }
         let path = entry.path();
+        // 空文件 = 上次写盘中途掉电/被网盘锁坏的残骸。直接丢给 serde 只会
+        // 得到一句「内容不是有效状态」，把真正的原因（0 字节）藏起来了。
+        let meta = entry.metadata();
+        if matches!(meta, Ok(m) if m.len() == 0) {
+            problems.push(format!("{name}：文件是空的（上次写入可能被打断），已跳过"));
+            continue;
+        }
         let text = match fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => {
@@ -1633,6 +1714,7 @@ mod tests {
             name: name.into(),
             at,
             del: None,
+            device_id: String::new(),
         }
     }
 
@@ -1671,12 +1753,22 @@ mod tests {
     fn merge_takes_the_newer_progress() {
         let mut a = BTreeMap::new();
         let mut b1 = book("夜色");
-        b1.progress = Some(Progress { locator: Some("old".into()), percent: 0.2, at: 100 });
+        b1.progress = Some(Progress {
+            locator: Some("old".into()),
+            percent: 0.2,
+            at: 100,
+            device_id: String::new(),
+        });
         a.insert("h1".into(), b1);
 
         let mut b = BTreeMap::new();
         let mut b2 = book("夜色");
-        b2.progress = Some(Progress { locator: Some("new".into()), percent: 0.8, at: 200 });
+        b2.progress = Some(Progress {
+            locator: Some("new".into()),
+            percent: 0.8,
+            at: 200,
+            device_id: String::new(),
+        });
         b.insert("h1".into(), b2);
 
         let m = merge(&[state("A", a), state("B", b)]);
@@ -1690,7 +1782,12 @@ mod tests {
     fn merge_is_order_independent() {
         let mut a = BTreeMap::new();
         let mut x = book("夜色");
-        x.progress = Some(Progress { locator: Some("a".into()), percent: 0.1, at: 500 });
+        x.progress = Some(Progress {
+            locator: Some("a".into()),
+            percent: 0.1,
+            at: 500,
+            device_id: String::new(),
+        });
         x.bookmarks.insert("u1".into(), entry("loc-a", 300));
         x.tags.insert("科幻".into(), tag("科幻", 10));
         a.insert("h1".into(), x);
@@ -1731,6 +1828,7 @@ mod tests {
                 name: "同".into(),
                 at: 42,
                 del: Some(42),
+                device_id: String::new(),
             },
         );
         p2.insert("h1".into(), r);
@@ -1741,6 +1839,67 @@ mod tests {
             tie_ba.books["h1"].tags["同"].del,
             "同一时刻的冲突必须按固定规则决胜"
         );
+    }
+
+    /// 回归：**同时间戳**时，进度与书签也必须按 deviceId 决胜，且与输入顺序无关。
+    ///
+    /// 原实现的比较是 `p.at >= cur.at` / `cur.at > e.at`：
+    /// `>=` 意味着「时间相同时，后遍历到的赢」，胜负取决于遍历顺序；
+    /// 而遍历顺序来自 `sort_by` —— 它是**稳定**排序，deviceId 相同时
+    /// 会退回输入顺序（= 文件系统枚举顺序）。两台机器枚举得不一样，
+    /// 就会合并出不同结果，同步永远收敛不了。
+    ///
+    /// 这条测试就是钉住「时间撞上时也不依赖顺序」这个不变量。
+    #[test]
+    fn ties_are_broken_by_device_id_not_by_input_order() {
+        let mk = |id: &str, locator: &str| {
+            let mut m = BTreeMap::new();
+            let mut b = book("夜色");
+            b.progress = Some(Progress {
+                locator: Some(locator.into()),
+                percent: 0.5,
+                at: 700, // 三台设备**完全相同**的时间戳
+                device_id: String::new(),
+            });
+            b.bookmarks.insert(
+                "u1".into(),
+                Entry {
+                    locator: locator.into(),
+                    percent: 0.5,
+                    at: 700,
+                    device_id: String::new(),
+                    ..Default::default()
+                },
+            );
+            m.insert("h1".into(), b);
+            state(id, m)
+        };
+        let a = mk("AAA", "from-aaa");
+        let b = mk("BBB", "from-bbb");
+        let c = mk("CCC", "from-ccc");
+
+        let dump = |m: &DeviceState| serde_json::to_string(&m.books).unwrap();
+        let base = dump(&merge(&[a.clone(), b.clone(), c.clone()]));
+
+        // 全部 6 种排列都必须得到同一结果
+        for perm in [
+            vec![a.clone(), c.clone(), b.clone()],
+            vec![b.clone(), a.clone(), c.clone()],
+            vec![b.clone(), c.clone(), a.clone()],
+            vec![c.clone(), a.clone(), b.clone()],
+            vec![c.clone(), b.clone(), a.clone()],
+        ] {
+            assert_eq!(dump(&merge(&perm)), base, "换个顺序结果就变了 → 同步不收敛");
+        }
+
+        // 决胜结果应当是 deviceId 最大的那台（CCC），而不是碰巧先遍历到的那台
+        let m = merge(&[a, b, c]);
+        assert_eq!(
+            m.books["h1"].progress.as_ref().unwrap().locator.as_deref(),
+            Some("from-ccc"),
+            "同时间时应由 deviceId 字典序最大的设备胜出"
+        );
+        assert_eq!(m.books["h1"].bookmarks["u1"].locator, "from-ccc");
     }
 
     /// 墓碑要压得住比它老的活记录，但压不住后来重新加回来的。

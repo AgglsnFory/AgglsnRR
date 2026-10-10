@@ -8,11 +8,18 @@ pub struct EpubMeta {
     pub cover: Option<(String, Vec<u8>)>,
 }
 
+/// 封面 / 书名允许的最大体积。真实的封面图几百 KB 到 2 MB 足够，
+/// 超过 8 MB 的「封面」一律当作畸形包处理。
+const MAX_ENTRY: u64 = 8 * 1024 * 1024;
+
 fn find_index<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Option<usize> {
     for i in 0..zip.len() {
-        let hit = {
-            let f = zip.by_index(i).ok()?;
-            f.name().eq_ignore_ascii_case(name)
+        // 注意用 `continue` 而不是 `?`：**一条坏条目不该让整本书的
+        // 封面/书名/作者一起丢**。网上下载的 epub 偶尔夹带加密或截断的条目，
+        // 原写法遇到第一个就读不出来的就整体放弃。
+        let hit = match zip.by_index(i) {
+            Ok(f) => f.name().eq_ignore_ascii_case(name),
+            Err(_) => continue,
         };
         if hit {
             return Some(i);
@@ -23,9 +30,18 @@ fn find_index<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Option<usi
 
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
     let idx = find_index(zip, name)?;
-    let mut f = zip.by_index(idx).ok()?;
-    let mut buf = Vec::with_capacity(f.size() as usize);
-    f.read_to_end(&mut buf).ok()?;
+    let f = zip.by_index(idx).ok()?;
+    // **不能拿归档声明的体积直接 with_capacity**：`f.size()` 来自中央目录、
+    // 未经任何校验。声明 `2^64-1` 时 `as usize` 直接给出 `usize::MAX`
+    // → capacity overflow panic；声明 8 GB → 分配失败 → handle_alloc_error → abort。
+    // 触发点只是**扫书库**，而且每次扫都会复现（用户看到「扫到某一本应用就退出」）。
+    let cap = f.size().min(MAX_ENTRY) as usize;
+    let mut buf = Vec::with_capacity(cap);
+    // 还要防「声明体积小、实际膨胀大」：读超上限就当这条畸形，不再往下写。
+    let read = f.take(MAX_ENTRY + 1).read_to_end(&mut buf).ok()?;
+    if read as u64 > MAX_ENTRY {
+        return None;
+    }
     Some(buf)
 }
 

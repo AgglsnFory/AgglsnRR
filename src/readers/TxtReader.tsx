@@ -77,6 +77,14 @@ export default function TxtReader({
   /** 剪裁盒。翻页动画复印「当前这一幅」用的就是它，见 onReady 里那个 pageSource */
   const clipRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  /**
+   * 滚动模式下的本章进度（0~1）。
+   *
+   * 以前滚动模式直接写 `within = 0`，于是 percent 永远冻在章首，
+   * 退出时保存的位置也停在章首 —— 重进这本书会回到这一章开头。
+   * 记一个真实滚动比例就能修好。
+   */
+  const [scrollRatio, setScrollRatio] = useState(0)
 
   const restored = useRef(false)
   const scrolled = prefs.readerMode === 'scrolled'
@@ -185,7 +193,13 @@ export default function TxtReader({
     if (!chapters) return
     const chapter = chapters[index]
     if (!chapter) return
-    const within = scrolled ? 0 : pageCount > 1 ? (safePage + 1) / pageCount : 1
+    // 滚动模式用真实滚动比例：写死 0 会让 percent 冻在章首、
+    // 退出时保存的位置也永远停在章首（多章 TXT 重进总回到开头）
+    const within = scrolled
+      ? Math.min(1, Math.max(0, scrollRatio))
+      : pageCount > 1
+        ? (safePage + 1) / pageCount
+        : 1
     const percent = (index + within) / chapters.length
 
     /**
@@ -219,25 +233,55 @@ export default function TxtReader({
       Math.min(1, Math.max(0, percent)),
       pos,
     )
-  }, [chapters, index, safePage, pageCount, scrolled, bookChars, cols, columnCount, onProgress])
+  }, [chapters, index, safePage, pageCount, scrolled, scrollRatio, bookChars, cols, columnCount, onProgress])
 
   const goToChapter = useCallback((i: number, p = 0) => {
     setIndex(i)
     setPage(p)
+    // 换章 = 新的滚动起点，别把上一章的比例带过来
+    setScrollRatio(0)
   }, [])
 
+  /**
+   * 滚动模式的「翻页」就是滚一屏。
+   *
+   * ⚠️ 但**必须处理章末**：滚动模式只渲染 `chapters[index]` 这一章，
+   * 滚到本章底部之后如果什么都不做，点击热区 / 空格 / 方向键就全部失效 ——
+   * 用户只能退回目录去点下一章，表现为「多章 TXT 在连续滚动下只能读一章」。
+   * 所以这里先看「还剩多少没滚」，剩得下就滚，滚不动了就换章。
+   */
   const next = useCallback(() => {
     if (scrolled) {
-      scrollRef.current?.scrollBy({ top: scrollRef.current.clientHeight * 0.9, behavior: 'smooth' })
+      const el = scrollRef.current
+      if (el) {
+        const remain = el.scrollHeight - el.scrollTop - el.clientHeight
+        if (remain > 8) {
+          el.scrollBy({ top: el.clientHeight * 0.9, behavior: 'smooth' })
+          return
+        }
+        // 已经到底：最后一段再来一点点，让用户看到「到底了」再翻页
+        el.scrollBy({ top: el.clientHeight * 0.9, behavior: 'smooth' })
+      }
+      if (chapters && index + 1 < chapters.length) goToChapter(index + 1)
       return
     }
     if (safePage + 1 < pageCount) setPage(safePage + 1)
     else if (chapters && index + 1 < chapters.length) goToChapter(index + 1)
   }, [scrolled, safePage, pageCount, chapters, index, goToChapter])
 
+  /** 滚回上一章同理：在章首往上翻就换章（并落在上一章末尾）。 */
   const prev = useCallback(() => {
     if (scrolled) {
-      scrollRef.current?.scrollBy({ top: -scrollRef.current.clientHeight * 0.9, behavior: 'smooth' })
+      const el = scrollRef.current
+      if (el && el.scrollTop > 8) {
+        el.scrollBy({ top: -el.clientHeight * 0.9, behavior: 'smooth' })
+        return
+      }
+      if (index > 0) {
+        goToChapter(index - 1, Number.MAX_SAFE_INTEGER)
+        return
+      }
+      if (el) el.scrollBy({ top: -el.clientHeight * 0.9, behavior: 'smooth' })
       return
     }
     if (safePage > 0) setPage(safePage - 1)
@@ -278,7 +322,17 @@ export default function TxtReader({
 
   if (scrolled) {
     return (
-      <div ref={scrollRef} className="txt-scroll">
+      <div
+        ref={scrollRef}
+        className="txt-scroll"
+        /* 记本章滚动比例，供进度上报用（见上面 scrollRatio 那段）。
+           顺带这也是「滚到底了没有」的唯一可靠信号。 */
+        onScroll={(e) => {
+          const el = e.currentTarget
+          const max = el.scrollHeight - el.clientHeight
+          setScrollRatio(max > 0 ? el.scrollTop / max : 0)
+        }}
+      >
         <div style={{ width: `${textW}px`, margin: '0 auto' }}>
           <div className="txt-body">
             {body.map((p, i) => (

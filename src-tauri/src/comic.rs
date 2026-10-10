@@ -33,6 +33,13 @@ const IMAGE_EXTS: &[&str] = &[
 /// 再往上多半是选错了文件（比如把整个电影压缩包当漫画丢进来）。
 const MAX_TOTAL: u64 = 3 * 1024 * 1024 * 1024;
 
+/// 单张图片解压后的体积上限。真正的漫画页图几百 KB 到几 MB 足够；
+/// 超过 64 MB 的单条按畸形/压缩炸弹处理。
+///
+/// 为什么单条要单独卡：RAR 只能整条读进内存（unrar 的流式接口不提供
+/// 「读 N 字节就停」），而 ZIP 那条已经能按实际写入限流了。
+const MAX_ENTRY: u64 = 64 * 1024 * 1024;
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ComicPage {
@@ -177,14 +184,52 @@ fn ext_of_name(name: &str) -> String {
         .unwrap_or_else(|| "jpg".to_string())
 }
 
-/// 清掉一本书的解压缓存。
-pub fn drop_cache(dir: &str, cache: &Path) -> Result<(), String> {
+/// 校验「前端回传的缓存目录」确实落在 `cache` 里面一层，且**不含 `..`**。
+///
+/// **为什么不能只比 `parent()`**：`Path::parent()` 是按组件算的，
+/// 而 `..` 只是一个**普通组件**。于是
+/// `Path::new(r"...\comic\..").parent()` 恰好等于 `...\comic`（= `cache`），
+/// 校验通过；而 Win32 打开文件时会把 `..` 解析掉 ——
+/// 结果就是 `<cache>\..` 能读 data 目录里任意文件，
+/// `drop_cache` 更会 `remove_dir_all` 把**整个 data 目录**（library.db、
+/// 批注、进度、词典）删掉。
+///
+/// 现在做两件事：
+/// 1. `dir` 里出现 `..` / `.` 组件或盘符 → 直接拒（不解释、不规范化）；
+/// 2. 其余情况按**规范化后的路径**比较前缀。
+fn checked_cache_dir(dir: &str, cache: &Path) -> Result<PathBuf, String> {
     let base = Path::new(dir);
-    // 只认自己算出来的那一层目录，别的一个都不碰
-    if base.parent() != Some(cache) {
+    // 第一道：**只**拒绝 `.` 与 `..` 这类可回溯的组件。
+    // 注意不能连 `Prefix`/`RootDir` 一起拒 —— 缓存目录本来就是绝对路径
+    // （`C:\...\comic\<hash>`），那些组件是正常的。`..` 拒掉之后，
+    // 剩下的路径与 cache 之间不可能再发生回溯，第二道的规范化比较
+    // 就只是纵深防御。
+    for comp in base.components() {
+        if matches!(comp, std::path::Component::CurDir | std::path::Component::ParentDir) {
+            return Err("不合法的缓存路径".to_string());
+        }
+    }
+    // 第二道：确认 `base` 正好是 `cache` 的**直接子目录**。
+    //
+    // 关键：**两侧必须用同一套口径**。Windows 上 `temp_dir()` 常给出短路径
+    // （`C:\Users\ADMINI~1\...`），canonicalize 出来却是长路径；一边规范化
+    // 一边词法比较会永远不相等（连正常的缓存目录都会被误拒）。
+    // 所以：两侧都规范化成功就用规范化的比，任一失败就**都退回词法**比。
+    let (b, c) = match (base.canonicalize(), cache.canonicalize()) {
+        (Ok(b), Ok(c)) => (b, c),
+        _ => (base.to_path_buf(), cache.to_path_buf()),
+    };
+    // `b == c` 是「把缓存目录本身删了」，同样要拒
+    if b == c || b.parent() != Some(c.as_path()) {
         return Err("不合法的缓存路径".to_string());
     }
-    match fs::remove_dir_all(base) {
+    Ok(b)
+}
+
+/// 清掉一本书的解压缓存。
+pub fn drop_cache(dir: &str, cache: &Path) -> Result<(), String> {
+    let base = checked_cache_dir(dir, cache)?;
+    match fs::remove_dir_all(&base) {
         Ok(()) => Ok(()),
         // 已经没了也算清干净了 —— 关书时清一遍、启动时再扫一遍，
         // 两边都会调到这里，第二次必然找不到
@@ -195,10 +240,7 @@ pub fn drop_cache(dir: &str, cache: &Path) -> Result<(), String> {
 
 /// 读一页的字节。`dir` / `name` 都由前端从 `comic_open` 的结果里原样带回。
 pub fn page_bytes(dir: &str, name: &str, cache: &Path) -> Result<Vec<u8>, String> {
-    let base = Path::new(dir);
-    if base.parent() != Some(cache) {
-        return Err("不合法的缓存路径".to_string());
-    }
+    let base = checked_cache_dir(dir, cache)?;
     let rel = safe_rel(name).ok_or_else(|| "不合法的文件名".to_string())?;
     fs::read(base.join(rel)).map_err(|e| format!("读这一页失败：{e}"))
 }
@@ -250,6 +292,11 @@ fn extract_zip(path: &Path, dest: &Path) -> Result<(), String> {
         if !is_image(&rel) || is_junk(&rel) {
             continue;
         }
+        // 安全阀按**归档声明的** uncompressed_size 累加（先挡掉绝大多数），
+        // 但声明值只是「自称」：`io::copy` 的实际写入不受它约束，而 `zip`
+        // crate 的读取路径只按 `compressed_size` 限流、CRC 要到流结束才校验。
+        // 所以下面还要按**实际写入**再卡一道 —— 声明 1 KB、实际 deflate 出
+        // 几十 GB 的 cbz 会先把磁盘写满，然后才报 CRC 错（那时已经晚了）。
         total = total.saturating_add(entry.size());
         check_total(total)?;
 
@@ -258,7 +305,18 @@ fn extract_zip(path: &Path, dest: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| format!("建目录失败：{e}"))?;
         }
         let mut f = File::create(&out).map_err(|e| format!("写缓存失败：{e}"))?;
-        io::copy(&mut entry, &mut f).map_err(|e| format!("解压「{name}」失败：{e}"))?;
+        // `.take(剩余额度)`：超出上限的部分**不落盘**，直接在这里中止
+        let room = MAX_TOTAL.saturating_sub(total);
+        let n = io::copy(&mut entry.by_ref().take(room + 1), &mut f)
+            .map_err(|e| format!("解压「{name}」失败：{e}"))?;
+        total = total.saturating_add(n);
+        // 写出来比声明的还多 → 一定超了（n > room 说明把 take 的那一字节也吃满了）
+        if n as u64 > room {
+            return Err(format!(
+                "解压后的体积超过 {} GB 安全上限，已中止（这个包可能是畸形或压缩炸弹）",
+                MAX_TOTAL / 1024 / 1024 / 1024
+            ));
+        }
         wrote += 1;
     }
 
@@ -306,6 +364,18 @@ fn extract_rar(path: &Path, dest: &Path) -> Result<(), String> {
             return Err("这个 RAR 加了密，读过不去 —— 解开再放进来".to_string());
         }
 
+        // unrar 只有流式接口、`head.read()` 会把**整条**读进内存，
+        // 所以没法像 zip 那样按实际写入限流（这是库的限制，不是偷懒）。
+        // 能做的是在读之前卡两道：单条不许太大 + 累计不许超。
+        // 声明值不可信但仍必须用 —— 不设这道闸，一个自称 3 GB 的条目就能
+        // 让进程直接吃光内存（`read()` 返回的是 Vec）。
+        if size > MAX_ENTRY {
+            return Err(format!(
+                "「{name}」解压后有 {} MB，超过单张图片 {} MB 的上限，这个 RAR 可能是畸形或压缩炸弹",
+                size / 1024 / 1024,
+                MAX_ENTRY / 1024 / 1024
+            ));
+        }
         total = total.saturating_add(size);
         check_total(total)?;
 
@@ -829,5 +899,64 @@ mod tests {
         let info = unpack(&fixture("pages12.cbz"), &cache).unwrap();
         assert!(page_bytes(&info.dir, "../evil.png", &cache).is_err());
         assert!(page_bytes(&info.dir, "1.png", Path::new("C:/")).is_err());
+    }
+
+    /// 回归：`<cache>\..` 能绕过旧的 `parent()` 文本比较。
+    ///
+    /// `Path::parent()` 按组件算，而 `..` 只是普通组件，于是
+    /// `Path::new("<cache>\\..").parent() == Some(<cache>)` 成立、校验通过；
+    /// 但 Win32 打开文件时会解析掉 `..`，于是：
+    /// - `page_bytes` 能读到 cache **外面**的文件；
+    /// - `drop_cache` 会 `remove_dir_all("<cache>\\..")` = **删掉 cache 整个父目录**
+    ///   （真实场景下那就是 data 目录：library.db + 批注 + 进度 + 词典）。
+    ///
+    /// 这条测试就是照着这个复现写的：造一个假的「data 目录」当父目录，
+    /// 里面放一个哨兵文件，然后拿 `<父目录>\<缓存名>\..` 去调两条命令。
+    #[test]
+    fn dotdot_cannot_escape_the_cache_dir() {
+        let root = std::env::temp_dir().join("bookshelf-comic-dotdot");
+        let _ = fs::remove_dir_all(&root);
+        // root 扮演 data 目录，cache 扮演 data/comic
+        let cache = root.join("comic");
+        fs::create_dir_all(&cache).unwrap();
+        // 哨兵：代表 library.db，真被删掉就说明穿透成功了
+        let sentinel = root.join("library.db");
+        fs::write(&sentinel, b"SENTINEL").unwrap();
+
+        let info = unpack(&fixture("pages12.cbz"), &cache).unwrap();
+        // 前端把 dir 原样带回，再拼一个 `\..` —— 拼它只要一行代码
+        let escape = Path::new(&info.dir).join("..");
+
+        // 1) 读：必须被拒，且绝不能读到父目录里的哨兵
+        let err = page_bytes(&escape.to_string_lossy(), "library.db", &cache)
+            .expect_err("带 `..` 的 dir 必须被拒");
+        assert!(err.contains("不合法"), "实际错误：{err}");
+        assert!(sentinel.exists(), "父目录的 library.db 不该被动到");
+
+        // 2) 删：必须被拒，父目录连同哨兵都要还在
+        let err = drop_cache(&escape.to_string_lossy(), &cache)
+            .expect_err("带 `..` 的 dir 必须被拒");
+        assert!(err.contains("不合法"), "实际错误：{err}");
+        assert!(sentinel.exists(), "父目录被删掉了 —— 这就是原来的数据丢失漏洞");
+        assert!(root.exists(), "data 目录整个消失了");
+
+        // 3) 多层 `..` 仍要拒；`.` 则是**另一个故事**：
+        //    `Path::join(".")` 会被 `components()` 归一化掉，`<dir>/.` 解析出来
+        //    就是 `<dir>` 本身 —— 它不构成逃逸，拒它反而是把合法路径也堵了。
+        for bad in [
+            Path::new(&info.dir).join("..").join(".."),
+            Path::new(&info.dir).join("..").join("comic"),
+        ] {
+            assert!(drop_cache(&bad.to_string_lossy(), &cache).is_err());
+            assert!(page_bytes(&bad.to_string_lossy(), "1.png", &cache).is_err());
+        }
+        // 缓存目录本身也不许删（否则一次误操作把整个 comic 缓存清空）
+        assert!(drop_cache(&cache.to_string_lossy(), &cache).is_err());
+        // 归一化后等于自身的那条仍应可用（别把校验写太紧）
+        assert!(drop_cache(&Path::new(&info.dir).join(".").to_string_lossy(), &cache).is_ok());
+
+        // 4) 正常路径仍然要用（别把校验写得太紧，把真路径也堵了）
+        assert!(drop_cache(&info.dir, &cache).is_ok());
+        let _ = fs::remove_dir_all(&root);
     }
 }

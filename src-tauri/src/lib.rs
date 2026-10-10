@@ -45,7 +45,22 @@ pub struct AppState {
 }
 
 fn db_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
-    state.db.lock().map_err(|_| "书库数据库忙".to_string())
+    // 中毒（poisoned）= 某个持锁线程 panic 过，`Mutex` 被永久标了「不可信」。
+    //
+    // **原写法把中毒说成「忙」，是误导**：中毒后锁永远不会再被正常获取，
+    // 于是 `list_books` / `open_book` / `save_progress` / `get_settings`
+    // 全部永久失败，而文案让用户以为是并发问题 —— 会去等、去反复重启，
+    // 方向全错。（`std::sync::Mutex` 不像 `RwLock` 会自动恢复。）
+    //
+    // 处理：`PoisonError::into_inner()` 拿回 guard 继续用。SQLite 连接对象
+    // 本身通常仍然有效（真正损坏会在 `query` 处报错，那才是该提示用户
+    // 「重启应用」的地方），所以这里选择恢复而不是一律失败。
+    // 签名仍返回 `Res`：所有调用点都写着 `db_lock(&state)?`，包一层 `Ok`
+    // 就能一处不改地继续用（将来真有 Err 路径也不用再动上百个调用点）。
+    Ok(state
+        .db
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 #[derive(Serialize, Default)]
@@ -189,7 +204,7 @@ fn list_scan_dirs(state: State<'_, AppState>) -> Res<Vec<String>> {
     db::list_scan_dirs(&conn).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn add_scan_dir(state: State<'_, AppState>, path: String) -> Res<ScanSummary> {
     {
         let conn = db_lock(&state)?;
@@ -205,7 +220,7 @@ fn remove_scan_dir(state: State<'_, AppState>, path: String) -> Res<Vec<Book>> {
     db::list_books(&conn).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rescan_all(state: State<'_, AppState>) -> Res<ScanSummary> {
     let dirs = {
         let conn = db_lock(&state)?;
@@ -339,7 +354,7 @@ struct CleanupReport {
 }
 
 /// 列出源文件已经不在的书。纯查询，不改任何东西。
-#[tauri::command]
+#[tauri::command(async)]
 fn missing_books(state: State<'_, AppState>) -> Res<Vec<db::MissingBook>> {
     let conn = db_lock(&state)?;
     db::missing_books(&conn).map_err(err)
@@ -351,7 +366,7 @@ fn missing_books(state: State<'_, AppState>) -> Res<Vec<db::MissingBook>> {
 /// 顺手删东西是两件事混在一起 —— 网盘同步到一半、移动硬盘没插的时候，
 /// 一次自动扫描就能把整柜书的记录（含书签与阅读进度）清空。
 /// 所以它必须是一个用户主动按的按钮，且中间隔着一次确认。
-#[tauri::command]
+#[tauri::command(async)]
 fn clean_missing_books(state: State<'_, AppState>) -> Res<CleanupReport> {
     let conn = db_lock(&state)?;
     let gone = db::missing_books(&conn).map_err(err)?;
@@ -670,7 +685,11 @@ fn list_bookmarks(state: State<'_, AppState>, id: i64) -> Res<Vec<Bookmark>> {
 // ---------- 离线词典 ----------
 
 fn dict_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
-    state.dict.lock().map_err(|_| "词典库忙".to_string())
+    // 同 `db_lock`：中毒不等于「忙」，恢复后继续用（见那里的注释）
+    Ok(state
+        .dict
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 #[tauri::command]
@@ -1157,14 +1176,161 @@ fn data_dir(app: &tauri::AppHandle) -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// 见上面那段说明：Windows / Linux 保持便携。
+/// 见上面那段说明：Windows / Linux **优先**便携。
+///
+/// ⚠️ 但「优先」不等于「无条件」：MSI/NSIS 默认装到 `C:\Program Files\...`，
+/// **普通用户对那里没有写权限**。原来这里是纯 `current_exe().parent()/data`，
+/// 于是安装版一启动 `create_dir_all` 就失败 → setup 返回 Err →
+/// 紧接着的 `.expect` 让进程直接abort —— 用户看到的是**闪退**，
+/// 得不到「数据该放哪」的任何信息（V-30 里写着「从没打过安装版」，所以没被撞上）。
+///
+/// 现在：先看 exe 旁边**能不能写**（能写就还是便携版，绿色版行为一字不变），
+/// 写不动就退到系统应用数据目录。见 `resolve_data_dir`。
 #[cfg(not(target_os = "macos"))]
 fn data_dir(app: &tauri::AppHandle) -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")))
-        .join("data")
+    resolve_data_dir(app)
+}
+
+/// 数据目录的最终裁决：**便携优先，写不动就退到系统目录**。
+///
+/// 分三层，按「用户意图」从强到弱：
+/// 1. `BOOKSHELF_DATA` 环境变量 —— 调试期显式指到别处，最高优先；
+/// 2. **exe 旁边且可写** → 绿色版行为，`<exe目录>/data`（这一条不能动，改了便携版就废了）；
+/// 3. 都不行 → 系统应用数据目录（安装版的正常归宿）。
+///
+/// 为什么不用 Tauri 的 `portability` 开关：查过 `tauri-utils 2.9.3` /
+/// `tauri 2.11` 的配置结构，**当前版本没有这个字段**，写了会被 schema 拒绝。
+/// 所以自己探测「能不能写」。
+fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
+    // ① 显式覆盖
+    if let Some(custom) = std::env::var_os("BOOKSHELF_DATA") {
+        let p = PathBuf::from(custom);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+
+    // ② 便携：exe 同级，而且**得真的写得动**
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        let portable = exe_dir.join("data");
+        if dir_is_writable(&portable) {
+            return portable;
+        }
+        // 写不动就是安装版（Program Files）。别在这里直接失败 ——
+        // 退到系统目录，并且把旧数据搬过去（下面 migrate 那一步做）。
+        return app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| exe_dir.join("data"));
+    }
+
+    // 连 exe 路径都拿不到：没什么可挑的
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// 这个目录能不能真正写入？
+///
+/// 判据是**建一个临时文件再删掉**，而不是看目录存不存在 ——
+/// `C:\Program Files\AgglsnRead` 是存在的，只是普通用户往里写会报
+/// `Access is denied`（UAC 虚拟化也会让「看属性」骗过我们）。
+fn dir_is_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".write-probe");
+    match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 迁移时要搬的文件名。
+///
+/// 单列出来是为了能直接测 —— `migrate_legacy_data` 本身要动真实文件系统，
+/// 而「搬什么」这件事最容易在以后被人顺手加错（比如把 `*.part` 也搬过去）。
+///
+/// **不含** `converted/` 与 `comic/`：那是纯缓存，删了只会让下次打开慢一点。
+fn legacy_files() -> &'static [&'static str] {
+    &["library.db", "library.db-wal", "library.db-shm", "dict.db"]
+}
+
+/// 迁移时要搬的目录名（理由同 `legacy_files`）。
+fn legacy_dirs() -> &'static [&'static str] {
+    &["covers", "dict"]
+}
+
+/// 数据目录变更时，把**旧目录里的书库**搬过来。
+///
+/// 为什么必须搬：安装版第一次启动时，数据目录从「exe 旁边」变成「系统目录」。
+/// 如果什么都不做，用户会发现**书库空了**（书还在硬盘上，但进度/书签/批注/词典
+/// 都在旧目录）—— 而他根本不知道发生了什么，更不会想到去 Program Files 里找。
+fn migrate_legacy_data(from: &Path, to: &Path) -> Result<(), String> {
+    if from == to || !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to)
+        .map_err(|e| format!("建数据目录失败：{}（{e}）", to.display()))?;
+
+    let mut moved = 0usize;
+    for name in legacy_files() {
+        let src = from.join(name);
+        if !src.is_file() {
+            continue;
+        }
+        let dst = to.join(name);
+        // 目标已存在就**不覆盖**：那说明系统目录里已经有一份更新的库，
+        // 拿旧的盖上去才是真的丢数据。
+        if dst.exists() {
+            continue;
+        }
+        copy_file(&src, &dst)?;
+        moved += 1;
+    }
+    for name in legacy_dirs() {
+        let src = from.join(name);
+        let dst = to.join(name);
+        if !src.is_dir() || dst.exists() {
+            continue;
+        }
+        copy_dir(&src, &dst)?;
+        moved += 1;
+    }
+    if moved > 0 {
+        eprintln!("[data] 已从 {} 迁移 {moved} 项到 {}", from.display(), to.display());
+    }
+    Ok(())
+}
+
+/// 拷一个文件。**先写 `.part` 再改名** —— 与项目里其他「先写临时再 rename」一致，
+/// 中途断电/被杀不会留下一个半截的 library.db（那比拷不过去更糟）。
+fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    let tmp = dst.with_extension("migrating");
+    std::fs::copy(src, &tmp).map_err(|e| format!("复制 {} 失败：{e}", src.display()))?;
+    std::fs::rename(&tmp, dst).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("改名 {} 失败：{e}", dst.display())
+    })
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("建 {} 失败：{e}", dst.display()))?;
+    for entry in std::fs::read_dir(src).map_err(|e| format!("读 {} 失败：{e}", src.display()))? {
+        let entry = entry.map_err(|e| format!("读目录项失败：{e}"))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir(&from, &to)?;
+        } else if from.is_file() && !to.exists() {
+            copy_file(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn run() {
@@ -1175,9 +1341,25 @@ pub fn run() {
             let covers = dir.join("covers");
             let converted = dir.join("converted");
             let comic = dir.join("comic");
-            std::fs::create_dir_all(&covers)?;
+            std::fs::create_dir_all(&covers).map_err(|e| {
+                format!(
+                    "建数据目录失败：{}（{e}）。\n\
+                     这个目录必须可写 —— 如果应用装在 Program Files 下，\n\
+                     请把它移到用户可写的目录，或设 BOOKSHELF_DATA 环境变量指定别处。",
+                    covers.display()
+                )
+            })?;
             std::fs::create_dir_all(&converted)?;
             std::fs::create_dir_all(&comic)?;
+
+            // 便携 → 系统目录的首次切换：把旧书库搬过来，别让用户看到空书架
+            if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
+            {
+                let legacy = exe_dir.join("data");
+                if legacy != dir {
+                    migrate_legacy_data(&legacy, &dir)?;
+                }
+            }
 
             // 收尾上一次异常退出留下的 `.part`。它们是没转完的半成品，
             // 复用会让用户每次打开都失败（见 convert::convert 的注释）。
@@ -1202,8 +1384,18 @@ pub fn run() {
                 }
             }
 
-            let conn = db::open(&dir.join("library.db"))?;
-            let dict_conn = dict::open(&dir.join("dict.db"))?;
+            // 库打不开时要说清是「哪个文件、什么问题」——原来只有一个裸 `?`，
+            // 错误直接冒到 `.expect` 那里被吞成一句没用的英文。
+            let conn = db::open(&dir.join("library.db")).map_err(|e| {
+                format!(
+                    "书库打不开：{}（{e}）。\n\
+                     如果它来自旧版本且迁移失败，可以把该文件改名后重开，\n\
+                     应用会新建一个空库（旧文件仍留在原处，不会被删）。",
+                    dir.join("library.db").display()
+                )
+            })?;
+            let dict_conn = dict::open(&dir.join("dict.db"))
+                .map_err(|e| format!("词典库打不开：{}（{e}）", dir.join("dict.db").display()))?;
             let dict_dir = dir.join("dict");
             std::fs::create_dir_all(&dict_dir)?;
             app.manage(AppState {
@@ -1274,5 +1466,170 @@ pub fn run() {
             sync_run,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|e| {
+            // ⚠️ 这里原来只有一句 `.expect("error while running tauri application")`。
+            //
+            // 配合 `main.rs` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+            // —— release 版**没有控制台**，panic 信息谁也看不见，
+            // 用户只看到「双击了、窗口闪一下就没了」，连发生了什么都不知道。
+            //
+            // 所以启动失败必须**弹窗告诉用户**，尤其是数据目录建不出来这种
+            // 「你的书库该放哪」的问题。
+            let msg = format!("AgglsnRead 启动失败：\n\n{e}");
+            eprintln!("{msg}");
+            show_startup_error(&msg);
+        });
+}
+
+/// 启动失败时把原因告诉用户。
+///
+/// release 版没有控制台（见上面 `main.rs` 的 `windows_subsystem`），
+/// 只 `eprintln!` 等于对着空气说话。Windows 上用原生 MessageBox ——
+/// 不用额外依赖：`tauri-plugin-dialog` 的 Rust 侧消息框 API 在 v2
+/// 需要额外的 feature，而这里只需要「把一行字显示出来」。
+#[cfg(target_os = "windows")]
+fn show_startup_error(msg: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+    let caption: Vec<u16> = "AgglsnRead 启动失败"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    const MB_OK: u32 = 0x0;
+    const MB_ICONERROR: u32 = 0x10;
+    // SAFETY：`wide` 与 `caption` 都是以 NUL 结尾的 u16 数组，
+    // 生命周期覆盖整个调用；hwnd 传 null 表示「没有父窗口」。
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// 非 Windows 平台没有弹窗，只能靠 stderr（开发时看得到）。
+#[cfg(not(target_os = "windows"))]
+fn show_startup_error(msg: &str) {
+    eprintln!("{msg}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 迁移清单里**必须有** WAL 与 SHM。
+    ///
+    /// 这两个是 SQLite 的增量与共享内存索引：只搬 `library.db` 而漏掉它们，
+    /// 看起来「书库搬过去了」，实际会丢掉最近几小时的进度/批注
+    /// （WAL 里有还没 checkpoint 的页，SHM 是索引）。
+    #[test]
+    fn legacy_list_includes_wal_and_shm() {
+        let files = legacy_files();
+        for must in ["library.db", "library.db-wal", "library.db-shm", "dict.db"] {
+            assert!(files.contains(&must), "迁移清单漏了 {must}");
+        }
+        // 缓存目录不该出现
+        assert!(!files.contains(&"library.db-journal"));
+        assert!(legacy_dirs().contains(&"covers"));
+        assert!(legacy_dirs().contains(&"dict"));
+    }
+
+    /// 真实迁移：书库、封面、词典都要落到新目录，且**内容一致**。
+    #[test]
+    fn migrate_moves_library_covers_and_dict() {
+        let root = std::env::temp_dir().join("bookshelf-migrate-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("exe-side").join("data");
+        let to = root.join("appdata");
+        std::fs::create_dir_all(&from).unwrap();
+
+        std::fs::write(from.join("library.db"), b"SQLITE-FORMAT-3\0fake").unwrap();
+        std::fs::write(from.join("library.db-wal"), b"WALDATA").unwrap();
+        std::fs::write(from.join("dict.db"), vec![7u8; 1024]).unwrap();
+        std::fs::create_dir_all(from.join("covers")).unwrap();
+        std::fs::write(from.join("covers").join("1.jpg"), b"JPEGDATA").unwrap();
+        std::fs::create_dir_all(from.join("dict")).unwrap();
+        std::fs::write(from.join("dict").join("a.tsv"), b"word\tbody").unwrap();
+        // 缓存目录：不该搬
+        std::fs::create_dir_all(from.join("converted")).unwrap();
+        std::fs::write(from.join("converted").join("x.epub"), b"EPUB").unwrap();
+
+        migrate_legacy_data(&from, &to).unwrap();
+
+        assert_eq!(std::fs::read(to.join("library.db")).unwrap(), b"SQLITE-FORMAT-3\0fake");
+        assert_eq!(std::fs::read(to.join("library.db-wal")).unwrap(), b"WALDATA");
+        assert_eq!(std::fs::read(to.join("dict.db")).unwrap(), vec![7u8; 1024]);
+        assert_eq!(std::fs::read(to.join("covers").join("1.jpg")).unwrap(), b"JPEGDATA");
+        assert_eq!(std::fs::read(to.join("dict").join("a.tsv")).unwrap(), b"word\tbody");
+        // 缓存不搬
+        assert!(!to.join("converted").exists(), "converted 是纯缓存，不该搬");
+        // 也不该留下 .migrating 半成品
+        let leftovers: Vec<String> = std::fs::read_dir(&to)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".migrating"))
+            .collect();
+        assert!(leftovers.is_empty(), "留下了半成品：{leftovers:?}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// **绝不覆盖**已存在的目标文件 —— 那是丢数据的写法。
+    #[test]
+    fn migrate_never_overwrites_existing_library() {
+        let root = std::env::temp_dir().join("bookshelf-migrate-keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("old");
+        let to = root.join("new");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("library.db"), b"OLD-LIBRARY").unwrap();
+        std::fs::write(to.join("library.db"), b"NEWER-LIBRARY").unwrap();
+
+        migrate_legacy_data(&from, &to).unwrap();
+
+        assert_eq!(
+            std::fs::read(to.join("library.db")).unwrap(),
+            b"NEWER-LIBRARY",
+            "旧库盖掉了新库 —— 用户丢的就是这一条"
+        );
+        // 旧的那份仍然留着，用户还能自己捞回来
+        assert_eq!(std::fs::read(from.join("library.db")).unwrap(), b"OLD-LIBRARY");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 旧目录不存在（首次安装）时不该报错。
+    #[test]
+    fn migrate_is_a_noop_when_there_is_no_old_data() {
+        let root = std::env::temp_dir().join("bookshelf-migrate-none");
+        let _ = std::fs::remove_dir_all(&root);
+        let to = root.join("new");
+        migrate_legacy_data(&root.join("does-not-exist"), &to).unwrap();
+        assert!(!to.exists() || to.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 同目录时直接跳过（不能自己搬自己）。
+    #[test]
+    fn migrate_same_dir_is_noop() {
+        let root = std::env::temp_dir().join("bookshelf-migrate-same");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("library.db"), b"KEEP").unwrap();
+        migrate_legacy_data(&root, &root).unwrap();
+        assert_eq!(std::fs::read(root.join("library.db")).unwrap(), b"KEEP");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

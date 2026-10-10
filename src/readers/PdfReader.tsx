@@ -15,9 +15,23 @@ interface PageProps {
 
 function PdfPage({ doc, page, width, render }: PageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  /** 正在进行的渲染任务。缩放/回收时必须 cancel，否则会在同一张 canvas 上并发渲染 */
+  const taskRef = useRef<{ cancel: () => void; promise: Promise<void> } | null>(null)
 
   useEffect(() => {
-    if (!render) return
+    // ⚠️ `render` 变 false（滚出可视区被回收）时**必须把位图内存还掉**：
+    // 只把页号从 `rendered` 集合里删掉，canvas 的 backing store 还那么大，
+    // 内存一点没省。把宽高置 0 是浏览器明确释放 canvas 像素内存的手段。
+    if (!render) {
+      taskRef.current?.cancel()
+      taskRef.current = null
+      const canvas = canvasRef.current
+      if (canvas) {
+        canvas.width = 0
+        canvas.height = 0
+      }
+      return
+    }
     let cancelled = false
     void (async () => {
       const pdfPage = await doc.getPage(page)
@@ -34,18 +48,39 @@ function PdfPage({ doc, page, width, render }: PageProps) {
       canvas.style.height = `${Math.floor(viewport.height)}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
-      await pdfPage.render({
+      const task = pdfPage.render({
         canvasContext: ctx,
         viewport,
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
-      }).promise
+      })
+      taskRef.current = task
+      await task.promise
+      if (taskRef.current === task) taskRef.current = null
     })().catch(() => {
       /* 单页渲染失败不该打断整本书 */
     })
     return () => {
       cancelled = true
+      // 缩放窗口 / 快速翻页会连着改 width，上一次的渲染还没画完就被新的覆盖 ——
+      // pdf.js 不允许同一 canvas 并发渲染，不 cancel 就会抛，被下面 catch 吞掉，
+      // 症状是「页面停在旧比例」。
+      taskRef.current?.cancel()
+      taskRef.current = null
     }
   }, [doc, page, width, render])
+
+  // 组件卸载时也要还掉位图，别把最后一页的显存留在已卸载的节点上
+  useEffect(
+    () => () => {
+      taskRef.current?.cancel()
+      const canvas = canvasRef.current
+      if (canvas) {
+        canvas.width = 0
+        canvas.height = 0
+      }
+    },
+    [],
+  )
 
   return (
     <div className="pdf-page">
@@ -233,13 +268,27 @@ export default function PdfReader({
     const slotsEls = Array.from(root.querySelectorAll<HTMLElement>('[data-slot]'))
     const obs = new IntersectionObserver(
       (entries) => {
-        const hits = entries
-          .filter((e) => e.isIntersecting)
-          .map((e) => Number((e.target as HTMLElement).dataset.slot))
-        if (!hits.length) return
+        const hits: number[] = []
+        const misses: number[] = []
+        for (const e of entries) {
+          const n = Number((e.target as HTMLElement).dataset.slot)
+          if (e.isIntersecting) hits.push(n)
+          else misses.push(n)
+        }
+        if (!hits.length && !misses.length) return
         setRendered((prev) => {
           const next = new Set(prev)
-          hits.forEach((h) => next.add(h))
+          for (const h of hits) next.add(h)
+          // ⚠️ **必须回收**，不能只 add。每张已渲染的位图是
+          // `viewport.width*ratio × viewport.height*ratio`（DPR 上限 2），
+          // 典型窗口下每页 4~8 MB；一路滚完几百页就是 GB 级 —— WebView
+          // 先卡死后白屏/被杀。对照 `ComicReader` 有 `KEEP = 24` 的淘汰，
+          // 这边原先一个都没有。
+          //
+          // rootMargin 是 800px，所以「离开可视区」已经含上下预缓冲余量，
+          // 回头再滚回来会重新渲染（那才是权衡：内存 vs 回头重绘的 CPU）。
+          for (const m of misses) next.delete(m)
+          if (next.size === prev.size && hits.every((h) => prev.has(h))) return prev
           return next
         })
       },

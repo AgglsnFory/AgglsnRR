@@ -550,9 +550,22 @@ export default function FoliateReader({
         // 虽然还没 attach 到 paginator 上，但它自己的 svg 已经建好了，
         // `add()` 往那个 svg 里塞元素 —— attach 只是把整个 svg 挂进 shadow root。
         // （`addAnnotation` 那条路反而不能这么用，它绕了一圈去看 `#view`。）
-        view.addEventListener('create-overlay', (e: any) => {
-          overlayer.current = e.detail?.overlayer ?? null
-          repaint()
+        // ⚠️ `e.detail.overlayer` **恒为 undefined** —— 上游只带 `index`
+        //（view.js：`this.#emit('create-overlay', { index })`），overlayer 是
+        // `#createOverlayer()` 的返回值，由 renderer 的 `create-overlayer`
+        // 事件在**这之后**才 attach 上去的。所以老写法
+        // `overlayer.current = e.detail?.overlayer ?? null` 只会把常量 null
+        // 存进去 → `speechSource().highlight()` 第一句 `if (!ov) return`
+        // 每次提前返回 → **朗读有声音、段落会走，但书页上一个高亮都不出现**。
+        //
+        // 改成从 renderer 拿已 attach 的那份。attach 发生在 emit 之后，
+        // 所以要推迟一个微任务再取（同步取到的还是 undefined）。
+        view.addEventListener('create-overlay', () => {
+          void Promise.resolve().then(() => {
+            const attached = view.renderer?.getContents?.()[0]?.overlayer ?? null
+            overlayer.current = attached
+            repaint()
+          })
         })
 
         // 点在已有高亮上：foliate 做了 hitTest，把命中的 value（就是我们存的 CFI）
