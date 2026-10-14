@@ -719,7 +719,16 @@ html[data-os='mac'] .titlebar {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  /* 主区底色跟**侧栏 + 顶栏**一致（2026-10-14 主人定的）。
+     原来用 `var(--bg)`，而浅色三套主题里 `--bg` 与 `--rail` 是两个值
+     （light `#ffffff` / `#f2f2f4`、sepia `#f7f1e3` / `#ece1c9`、
+     green `#e5edde` / `#cfdfc6`）—— 于是侧栏与主区之间有一条看得见的
+     竖直分界。深色两套（dark / graphite）本来两个值就相同，所以只有浅色会看出来。
+
+     刻意**不改 `--bg` 那个令牌本身**：它另有 7 处在用（`.shell` / `.app` /
+     若干抽屉与弹层），改令牌会连带把那些面板也拉成同一个色。
+     只改 `.main` 这一个背景，范围最小、意图最清楚。 */
+  background: var(--rail);
 }
 
 .topbar {

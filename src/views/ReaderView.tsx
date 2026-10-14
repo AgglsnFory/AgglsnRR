@@ -538,18 +538,100 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
 
   useEffect(() => flush, [flush])
 
+  /**
+ * 位置历史：**刻意做成单一 state**（`{ stack, index }`）而不是
+ * 「数组一个 state + 游标另一个 state」。
+ *
+ * 为什么：一次 `push` 要同时改两样东西（追加一条 + 移动游标），
+ * 分成两个 `useState` 就有了「两次 set 之间读到旧值」的窗口——
+ * 而 `push` 里要根据**旧游标**去截断数组，一旦拿到新值就截错。
+ * 合成一个对象，一次 set 原子完成，不会有中间态。
+ *
+ * 为什么不用浏览器的 `window.history`：那是给**文档导航**用的，
+ * 而这里是同一本书内部的位置跳转（点目录、点搜索结果、点书签、点批注）。
+ * 塞进浏览器历史会让「关掉书再打开」时URL 里还挂着旧的片段，
+ * 而且**后退键会连 Tauri 窗口自己的导航一起吃掉**，行为不可控。
+ */
+  const [hist, setHist] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1,
+  })
+  /**
+   * 正在程序化跳转（后退/前进触发）—— 这期间引擎报上来的进度**不再入栈**。
+   * 不加这个守卫会死循环：`goTo` → 进度变化 → `push` → 栈里多一条
+   * → 用户再按后退，永远退不回原来的位置。
+   *
+   * 用 ref 而不是 state：它只是给「回调里读一下」的开关，
+   * 变了不需要重渲染。
+   */
+  const navigating = useRef(false)
+
+  const pushHistory = useCallback((locator: string) => {
+    if (navigating.current) return
+    setHist((h) => {
+      // 退到第 N 步之后又跳去新地方 ⇒ 后面那些「前进」的路作废
+      // （与浏览器同语义）
+      const cut = h.index >= 0 ? h.stack.slice(0, h.index + 1) : h.stack
+      const next = [...cut, locator]
+      const trimmed = next.length > 100 ? next.slice(next.length - 100) : next
+      return { stack: trimmed, index: trimmed.length - 1 }
+    })
+  }, [])
+
+  /**
+   * 后退 / 前进一步，返回该去的 locator（不能去时返回 null）。
+   *
+   * 读当前历史走 `histRef.current` 而不是 `setHist` 的 updater ——
+   * updaker 必须是纯函数（React 19 的 StrictMode 下会调两次来暴露副作用），
+   * 在里面给外层变量赋值既不保证跑一次、也不保证跑在调用点上。
+   * `histRef` 由下面那个 effect 与 state 同步，读到的永远是当前值。
+   *
+   * `navigating` 守卫用 `setTimeout` 放开，而不是等引擎回报进度 ——
+   * 有些引擎（漫画、PDF 滚动）在跳转后不一定立刻报进度，
+   * 等它报会把守卫卡死，那期间用户所有跳转都不入栈。
+   * 400ms 是「跳转 + 引擎上报」的余量。
+   */
+  const histRef = useRef(hist)
+  useEffect(() => {
+    histRef.current = hist
+  }, [hist])
+
+  const historyGo = useCallback((dir: -1 | 1): string | null => {
+    const { stack, index } = histRef.current
+    const next = index + dir
+    if (next < 0 || next >= stack.length) return null
+    const target = stack[next]
+    setHist({ stack, index: next })
+    navigating.current = true
+    window.setTimeout(() => {
+      navigating.current = false
+    }, 400)
+    return target
+  }, [])
+
+  const canGoBack = hist.index >= 0
+  const canGoForward = hist.index < hist.stack.length - 1
+
   const handleProgress = useCallback(
     (locator: string, pct: number, pos?: PagePos) => {
+      const prevLocator = latest.current.locator
       latest.current = { locator, percent: pct }
       setPercent(pct)
       setPagePos(pos)
+      // ---- 位置历史（前进/后退那两个按钮）----
+      // 位置**变了**才记一笔：连续翻页时引擎会连着报几十次进度，
+      // 每次都塞进栈里的话，一次回退就得按几十下。
+      // 所以判据是「locator 真的不同」。
+      if (locator && locator !== prevLocator) {
+        pushHistory(locator)
+      }
       if (saveTimer.current) window.clearTimeout(saveTimer.current)
       saveTimer.current = window.setTimeout(() => {
         saveTimer.current = null
         void api.saveProgress(book.id, locator || null, pct).catch(() => {})
       }, 800)
     },
-    [book.id],
+    [book.id, pushHistory],
   )
 
   const handleToc = useCallback((items: TocItem[]) => setToc(items), [])
@@ -1503,6 +1585,38 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         }
         right={
           <>
+            {/* 前进 / 后退（位置历史，2026-10-14 主人要的）。
+                放在搜索按钮**左边**，只用图标。
+
+                「位置历史」不是「上一页/下一页」：翻页走的是阅读区两侧的热区、
+                方向键与空格，那些仍然管用；这两个管的是**跳转**——
+                点目录、点搜索结果、点书签/批注之后，能原路退回去。
+                数据在 `hist`（见上面那段注释），跟浏览器同语义：
+                退回去之后又跳去别处，「前进」那条路就作废。 */}
+            <button
+              className="tb-btn tb-icon-btn"
+              disabled={!canGoBack}
+              title="退回上一个位置"
+              aria-label="后退"
+              onClick={() => {
+                const to = historyGo(-1)
+                if (to) nav?.goTo(to)
+              }}
+            >
+              <ChevronLeft />
+            </button>
+            <button
+              className="tb-btn tb-icon-btn"
+              disabled={!canGoForward}
+              title="前进到下一个位置"
+              aria-label="前进"
+              onClick={() => {
+                const to = historyGo(1)
+                if (to) nav?.goTo(to)
+              }}
+            >
+              <ChevronRight size={14} />
+            </button>
             <button
               className="tb-btn tb-icon-btn"
               data-on={drawer === 'find'}
