@@ -2481,6 +2481,44 @@ html[data-os='mac'] .titlebar {
   -webkit-column-break: avoid;
 }
 
+/* 区块标题（`.group-head`）下面一条细线，把标题与说明文字分开
+   （2026-10-14 主人要的 —— 见截图里标的那条线）。
+
+   为什么画在标题的 `border-bottom` 上、而不是插一个 `<hr>` 或给描述加顶边框：
+   十块一起改的话，`border-bottom` **不动盒模型的高度分配**，
+   间距不会走样；插元素就得重排每一块的间距，量不准。
+
+   颜色用**强调色**（不是 `--border`）—— 一开始用的是 `--border`，
+   主人说「换亮绿色」就改成了 `var(--accent-ink, var(--accent))`，理由见下。
+   先试过「相邻区块底色深浅交替」，主人在真机上看不出区别
+   （3% 与 10% 都试过），改成这条线更管用。
+
+   ⚠️ 这条 class 是**设置页 / 统计页 / 批注页共用**的，
+   所以这条线也会出现在那两处（批注页另有 `.anno-group-title` 收窄上间距，
+   它只改 `padding`，不会把线弄没）。要只在设置页画，selector 得换成
+   `.settings > .group .group-head` —— 主人看的是设置页，先按共用的来，
+   觉得别处多余再说。 */
+.group-head {
+  font-size: 13px;
+  font-weight: 600;
+  /* 下边距 8px：原来是 0（标题紧贴下面那段），加了线之后需要呼吸 */
+  padding: 14px 0 8px;
+  /* 线用**强调色**：石墨主题是亮绿 `#a7c299`（它的 `--accent-ink`），
+     其余四套没定义该变量、回落到各自的 `--accent`
+     （light/dark 蓝、sepia 橙、green 绿）—— 切主题时线跟着变。
+
+     为什么用 `var(--accent-ink, var(--accent))` 这个写法：石墨的
+     `--accent` 是**深墨绿** `#48683B`，压在深灰卡片底上只有 1.9:1
+     （那条主体太深，用作细线等于看不见）；而 `--accent-ink` 是它的
+     亮版（同色相、专供「当线条/细字用」），6.04:1。
+     其余四套没有明暗之分，用 `--accent` 本身即可。
+
+     核对过五套主题下这条线与卡片底的对比度：
+       light 4.02:1 · dark 3.82:1 · graphite 6.04:1 · sepia 4.13:1 · green 4.69:1
+     1px 细线 3:1 就够分辨，全部达标。 */
+  border-bottom: 1px solid var(--accent-ink, var(--accent));
+}
+
 /* 抽屉里的分组卡片不画边框。
    抽屉底色就是 --group-bg，卡片底色也是它 —— 同一块底色上再描一圈线，
    卡片并不成立（看不出是卡片），只在面板顶端留下一条横贯的线。
@@ -2488,12 +2526,6 @@ html[data-os='mac'] .titlebar {
    只删边框、保留 padding：内容位置零位移。 */
 .drawer .group {
   border: none;
-}
-
-.group-head {
-  font-size: 13px;
-  font-weight: 600;
-  padding: 14px 0 0;
 }
 
 .group-desc {
