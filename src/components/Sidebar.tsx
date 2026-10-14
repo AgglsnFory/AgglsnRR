@@ -23,15 +23,7 @@ interface Props {
   pendingCount: number
   /** 高亮 + 笔记的条数（角标）。0 时不显示 */
   noteCount: number
-  busy: string | null
-  /** 选一个文件夹，把里面的书都扫进来 */
-  onAddDir: () => void
-  /** 只加选中的那几本书，不扫描它们所在的目录 */
-  onAddFiles: () => void
 }
-
-/** 这个动作在忙时按钮上显示进行中的文案，闲时显示它自己的名字 */
-const labelOf = (busy: string | null, mine: string, idle: string) => (busy === mine ? mine : idle)
 
 const GLYPH = {
   strokeWidth: 1.35,
@@ -89,6 +81,8 @@ const READ_ITEMS: { key: Tab; label: string; icon: FC }[] = [
   { key: 'search', label: '全文搜索', icon: IconSearch },
   { key: 'notes', label: '笔记与高亮', icon: IconNote },
   { key: 'stats', label: '阅读统计', icon: IconChart },
+  // 「设置」原来单独挂在「其他」分组下面。分组标题删掉之后，它就是这列的最后一项
+  { key: 'settings', label: '设置', icon: IconSliders },
 ]
 
 export default function Sidebar({
@@ -98,9 +92,6 @@ export default function Sidebar({
   recentCount,
   pendingCount,
   noteCount,
-  busy,
-  onAddDir,
-  onAddFiles,
 }: Props) {
   const countOf = (key: Tab) =>
     key === 'library'
@@ -128,40 +119,49 @@ export default function Sidebar({
 
   return (
     <aside className="rail">
-      <div className="rail-section">书库</div>
+      {/* 「书库」与「其他」两个分组**合并**、标题一并删掉（2026-10-14 主人定的）：
+          现在「其他」下面只剩「设置」一项，一个单项撑一个分组标题纯属多余，
+          而两个标题把5 个入口切成两段，看着像两类不同的东西。
+          删掉之后一列到底：书库 → 全文搜索 → 笔记与高亮 → 阅读统计 → 设置。 */}
       {READ_ITEMS.map(renderItem)}
       {pendingCount > 0 && (
         <div className="nav-note" title="这些格式还没接入阅读引擎">
           {`${pendingCount} 本为待支持格式`}
         </div>
       )}
-
-      <div className="rail-section">其他</div>
-      <button
-        className="nav-item"
-        data-active={tab === 'settings'}
-        onClick={() => onTab('settings')}
-      >
-        <span className="nav-glyph">
-          <IconSliders />
-        </span>
-        <span className="nav-label">设置</span>
-      </button>
-
-      <div className="rail-spacer" />
-
-      <div className="rail-footer">
-        {/* 「添加图书」在前：「加一本」是比「加一整个目录」更常发生的动作 */}
-        <button className="nav-item nav-action" onClick={onAddFiles} disabled={!!busy}>
-          <span className="nav-glyph">{busy === BUSY_ADD_FILES ? '' : '＋'}</span>
-          <span className="nav-label">{labelOf(busy, BUSY_ADD_FILES, '添加图书')}</span>
-        </button>
-        <button className="nav-item nav-action" onClick={onAddDir} disabled={!!busy}>
-          <span className="nav-glyph">{busy === BUSY_SCAN ? '' : '＋'}</span>
-          <span className="nav-label">{labelOf(busy, BUSY_SCAN, '添加目录')}</span>
-        </button>
-        <div className="rail-dir">引用式书库 · 不改动原文件</div>
-      </div>
     </aside>
+  )
+}
+
+/**
+ * 「添加图书」「添加目录」两个按钮。**原来在侧栏底部**，现在搬到**顶栏搜索框左边**
+ * （2026-10-14 主人定的）。
+ *
+ * 为什么搬：它们是「往书库里加东西」的入口，而书库页面上方就是搜索框 ——
+ * 「往库里加一本」与「在库里找一本」摆在同一条线上才说得通。
+ * 侧栏是「去哪一页」的导航，加东西混在里面是另一类事。
+ *
+ * 顺带删掉了原来底下那句「引用式书库 · 不改动原文件」—— 它讲的是**性质**
+ * （不改原文件），而这句话在设置页的书库目录区已经写着，重复一遍只是噪声。
+ */
+export function AddButtons({
+  busy,
+  onAddDir,
+  onAddFiles,
+}: {
+  busy: string | null
+  onAddDir: () => void
+  onAddFiles: () => void
+}) {
+  return (
+    <>
+      {/* 「添加图书」在前：「加一本」比「加一整个目录」更常发生 */}
+      <button className="topbar-add" onClick={onAddFiles} disabled={!!busy}>
+        {busy === BUSY_ADD_FILES ? BUSY_ADD_FILES : '添加图书'}
+      </button>
+      <button className="topbar-add" onClick={onAddDir} disabled={!!busy}>
+        {busy === BUSY_SCAN ? BUSY_SCAN : '添加目录'}
+      </button>
+    </>
   )
 }

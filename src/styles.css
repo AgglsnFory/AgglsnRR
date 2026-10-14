@@ -616,7 +616,9 @@ html[data-os='mac'] .titlebar {
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 4px 10px 10px;
+  /* 原来顶部有分组标题「书库」（`.rail-section` 的 padding-top: 6px）顶着那 6px，
+     标题删掉后要自己补回来，不然第一项会贴着窗口上沿 */
+  padding: 6px 10px 10px;
   overflow-y: auto;
 }
 
@@ -639,18 +641,6 @@ html[data-os='mac'] .titlebar {
   width: 1.5px;
   border-radius: 1px;
   background: rgba(255, 255, 255, 0.8);
-}
-
-.rail-section {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--fg-faint);
-  padding: 14px 9px 5px;
-}
-
-.rail-section:first-of-type {
-  padding-top: 6px;
 }
 
 .nav-item {
@@ -715,31 +705,10 @@ html[data-os='mac'] .titlebar {
   line-height: 1.5;
 }
 
-.nav-action {
-  color: var(--accent-ink, var(--accent));
-  font-weight: 500;
-}
-
-.rail-spacer {
-  flex: 1;
-  min-height: 12px;
-}
-
-.rail-footer {
-  border-top: 1px solid var(--border);
-  margin-top: 6px;
-  padding-top: 6px;
-}
-
-.rail-dir {
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--fg-faint);
-  padding: 3px 9px 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* 分组标题（.rail-section）、.nav-action、.rail-spacer、.rail-footer、.rail-dir
+   这五块2026-10-14 删掉了：两个分组标题合并、「添加图书/添加目录」搬去顶栏、
+   「引用式书库 · 不改动原文件」那句删掉。于是侧栏只剩一列入口，不需要分组标题，
+   也不需要 spacer 撑底，底部那一块连带分隔线整个消失。 */
 
 /* ---------- 主区 ---------- */
 
@@ -764,6 +733,34 @@ html[data-os='mac'] .titlebar {
   color: var(--fg-faint);
   margin-right: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* 「添加图书 / 添加目录」——从侧栏底部搬来的（2026-10-14）。
+   紧贴在搜索框左边，所以它们与搜索框之间只留 6px（同 `.topbar` 的 gap 是 12，
+   这里靠负 margin 把间距收窄，不然两个按钮会被 gap 撑得离搜索框很远）。 */
+.topbar-add {
+  flex: none;
+  margin-right: -6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.topbar-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.topbar-add:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .search {

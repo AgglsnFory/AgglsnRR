@@ -4,7 +4,7 @@ import type { Book, Tag } from './api'
 import { INDEXED_EXTENSIONS, api, isReadable } from './api'
 import BookGrid from './components/BookGrid'
 import SettingsPanel from './components/SettingsPanel'
-import Sidebar, { BUSY_ADD_FILES, BUSY_SCAN } from './components/Sidebar'
+import Sidebar, { AddButtons, BUSY_ADD_FILES, BUSY_SCAN } from './components/Sidebar'
 import type { Tab } from './components/Sidebar'
 import TagBar from './components/TagBar'
 import TagPicker from './components/TagPicker'
@@ -21,9 +21,16 @@ import StatsView from './views/StatsView'
  * 从自定义切回内置主题时会残留上一个纸色的强调色。 */
 const READER_VAR_KEYS = Object.keys(readerColorVars('#ffffff', '#000000', '#000000'))
 
-/** 顶栏中间那行字。六个页签一一对应，写成表比套四层三元好读，加页签也不容易漏。 */
+/**
+ * 顶栏中间那行字。页签一一对应，写成表比套四层三元好读，加页签也不容易漏。
+ *
+ * `library` 刻意留**空串**而不是「书库」（2026-10-14 主人定的）：书库页左侧
+ * 已经有侧栏高亮着的「书库」入口，顶栏再写一遍是同一句话说两遍。
+ * 其余页签（设置、笔记与高亮……）在侧栏那一行里是**看不见的**，
+ * 只靠侧栏高亮找不出当前在哪一页，所以仍要靠这行字。
+ */
 const TAB_TITLE: Record<Tab, string> = {
-  library: '书库',
+  library: '',
   recent: '最近在读',
   search: '全文搜索',
   notes: '笔记与高亮',
@@ -314,9 +321,6 @@ export default function App() {
           recentCount={books.filter((b) => b.lastOpenedAt).length}
           pendingCount={books.filter((b) => !isReadable(b.format)).length}
           noteCount={noteCount}
-          busy={busy}
-          onAddDir={addDir}
-          onAddFiles={addFiles}
         />
 
         <main className="main">
@@ -357,6 +361,12 @@ export default function App() {
                 <span className="count">
                   {tab === 'recent' ? `${visible.length} 本在读` : `共 ${visible.length} 本`}
                 </span>
+                {/* 两个「添加」按钮搬到这里（搜索框左边）了—— 从侧栏底部移过来，
+                    见 Sidebar.tsx 里 AddButtons 的注释。书库页才给：
+                    在别的页签上加书，那动作离当前语境太远。 */}
+                {tab === 'library' && (
+                  <AddButtons busy={busy} onAddDir={addDir} onAddFiles={addFiles} />
+                )}
                 <input
                   className="search"
                   placeholder="搜书名或作者"
