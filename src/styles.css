@@ -2436,9 +2436,34 @@ html[data-os='mac'] .titlebar {
 /* ---------- 设置 / 排版控件 ---------- */
 
 /* 全宽铺满主区。原来是 max-width: 660px，窗口一宽就变成中央一条窄带。
-   现在宽度完全交给 .scroll 的左右内边距（26px）控制，这里不再封顶。 */
+   现在宽度完全交给 .scroll 的左右内边距（26px）控制，这里不再封顶。
+
+   另：设置页的 10 个区块排成**三栏瀑布**（2026-10-14 主人定的，
+   「顺序从左到右、从高到低」= 先填满第一栏再换栏，正是 column 的默认行为）。
+   以前是单栏纵向一长条，右侧大片空白。 */
 .settings {
   width: 100%;
+  column-count: 3;
+  column-gap: 20px;
+}
+
+/* 窄窗口降栏：设置页左边被**侧栏 216px** 压着（`.rail` 是 `flex: none`），
+   还要减 `.scroll` 左右 padding 各 26，所以内容可用宽 ≈ 视口宽 − 268。
+   `max-width` 量的是视口宽，断点按这个减出来的值取：
+     视口 1280 → 内容约 1012（三栏成立）
+     视口 1000 → 内容约 732 ⇒ 两栏
+     视口  680 → 内容约 412 ⇒ 一栏
+   降栏比让它横向溢出好：书库路径、标签输入框横着溢出没法看。 */
+@media (max-width: 1000px) {
+  .settings {
+    column-count: 2;
+  }
+}
+
+@media (max-width: 680px) {
+  .settings {
+    column-count: 1;
+  }
 }
 
 .group {
@@ -2446,7 +2471,14 @@ html[data-os='mac'] .titlebar {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 4px 16px 6px;
+  /* 同一栏内两个区块仍要靠 margin-bottom 分开 —— 保留原来的 20px */
   margin-bottom: 20px;
+  /* ⚠️ **必须 `break-inside: avoid`**（同一个文件里栽过一次：CSS 多列里
+     「列」不是裁切容器 —— 见 TXT 那条列式分页的教训）。不写这句，
+     一个高区块（标签 / 离线词典那种带列表的）会被**拦腰截断**、
+     另一半出现在下一栏顶上。`-webkit-column-break` 是旧内核的名字，一并写上。 */
+  break-inside: avoid;
+  -webkit-column-break: avoid;
 }
 
 /* 抽屉里的分组卡片不画边框。
