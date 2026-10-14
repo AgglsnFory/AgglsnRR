@@ -301,7 +301,7 @@ export default function App() {
         left={
           <>
             <span className="rail-mark" aria-hidden />
-            <span className="brand-name">AgglsnRead</span>
+            <span className="brand-name">AgglsnRR</span>
           </>
         }
       />

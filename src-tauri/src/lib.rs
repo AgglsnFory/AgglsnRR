@@ -1162,7 +1162,7 @@ fn sync_run(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
 /// 绿色版就是靠这条成立的，不能动。
 ///
 /// macOS：**不能**用 exe 同级。`.app` 是个包，可执行文件在
-/// `AgglsnRead.app/Contents/MacOS/` 里面，往那儿写数据有三个问题：
+/// `AgglsnRR.app/Contents/MacOS/` 里面，往那儿写数据有三个问题：
 /// ① 包内目录对普通用户只读，应用一旦签名更是必然失败；
 /// ② 应用一更新，整个 `.app` 被替换掉，数据跟着一起没 —— 且用户不会想到要备份包内部；
 /// ③ 迁移助理 / Time Machine 只认 Application Support，包内的东西不会被带走。
@@ -1234,7 +1234,7 @@ fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
 /// 这个目录能不能真正写入？
 ///
 /// 判据是**建一个临时文件再删掉**，而不是看目录存不存在 ——
-/// `C:\Program Files\AgglsnRead` 是存在的，只是普通用户往里写会报
+/// `C:\Program Files\AgglsnRR` 是存在的，只是普通用户往里写会报
 /// `Access is denied`（UAC 虚拟化也会让「看属性」骗过我们）。
 fn dir_is_writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
@@ -1475,7 +1475,7 @@ pub fn run() {
             //
             // 所以启动失败必须**弹窗告诉用户**，尤其是数据目录建不出来这种
             // 「你的书库该放哪」的问题。
-            let msg = format!("AgglsnRead 启动失败：\n\n{e}");
+            let msg = format!("AgglsnRR 启动失败：\n\n{e}");
             eprintln!("{msg}");
             show_startup_error(&msg);
         });
@@ -1499,7 +1499,7 @@ fn show_startup_error(msg: &str) {
         ) -> i32;
     }
     let wide: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
-    let caption: Vec<u16> = "AgglsnRead 启动失败"
+    let caption: Vec<u16> = "AgglsnRR 启动失败"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();

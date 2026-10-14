@@ -44,9 +44,9 @@ jobs:
       - name: 收产物
         uses: actions/upload-artifact@v4
         with:
-          name: AgglsnRead-macOS
+          name: AgglsnRR-macOS
           # 没找到就整步失败 —— 不要出现「成功地上传了 0 个文件」这种假绿
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/macos/AgglsnRead.app
+            src-tauri/target/release/bundle/macos/AgglsnRR.app
             src-tauri/target/release/bundle/dmg/*.dmg
