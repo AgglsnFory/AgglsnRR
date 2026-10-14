@@ -414,6 +414,116 @@ export default function SettingsPanel({
   return (
     <div className="settings">
       <div className="group">
+        <div className="group-head">全文搜索索引</div>
+        <p className="group-desc">
+          全文搜索需要先把每本书的正文抽出来存一份可搜索的副本（<b>只读</b>：不改动、
+          不搬动原文件，删掉只是下次要重建）。抽正文用与阅读引擎同一套解析：
+          EPUB / MOBI / AZW3 / FB2 直接抽，TXT / Markdown / HTML 剥掉标记，
+          DOC 之类要先在本应用里打开过一次（那样才会经过 Calibre 转换）。
+          PDF 暂不建索引。
+        </p>
+        <div className="dir-row">
+          <span className="dir-path">
+            {status === null
+              ? '正在读取…'
+              : `已索引 ${status.indexed} / ${status.books} 本 · ${status.chars.toLocaleString()} 字`}
+          </span>
+          {status && status.indexed < status.books && <span className="pill">未完成</span>}
+        </div>
+        {problems.length > 0 && (
+          <p className="group-desc">
+            上次没建成的：
+            {problems.map((p) => `${p.title}（${p.reason}）`).join('；')}
+          </p>
+        )}
+        <div className="group-foot">
+          <button className="btn btn-primary" onClick={() => build()} disabled={building}>
+            {building ? '正在建立索引…' : '建立索引'}
+          </button>
+          {/* 重建：抽正文的规则以后若调整，已有索引不会自己更新，得能强制重抽 */}
+          <button className="btn" onClick={() => build(true)} disabled={building || !status?.indexed}>
+            强制重建
+          </button>
+          <button className="btn" onClick={dropIndex} disabled={building || !status?.indexed}>
+            清除索引
+          </button>
+        </div>
+      </div>
+      <div className="group">
+        <div className="group-head">AI 随手问</div>
+        <p className="group-desc">
+          阅读时划一段话，浮层上会多一个「问 AI」——点了就在右侧抽屉里问它：
+          这句什么意思、这段话的背景、让它翻译或概括都行，还能接着追问。
+          走的是 <b>OpenAI 兼容</b>接口，商汤 / DeepSeek / 通义 / 本地 Ollama 通用，
+          下面点一个预设把地址和模型名填好，再粘上自己的 Key 就能用。
+        </p>
+        <div className="ai-presets">
+          {AI_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              className="btn"
+              onClick={() => {
+                update({ aiBase: p.base, aiModel: p.model })
+                setAiTest(null)
+                onNotify(`已填好「${p.label}」的地址和模型名，还差你自己的 Key`)
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">服务地址</span>
+          <input
+            className="find-input"
+            value={prefs.aiBase}
+            placeholder="https://token.sensenova.cn/v1"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiBase: e.target.value })}
+          />
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">API Key</span>
+          <input
+            className="find-input"
+            type={showKey ? 'text' : 'password'}
+            value={prefs.aiKey}
+            placeholder="sk-…（本地模型可以留空）"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiKey: e.target.value })}
+          />
+          {/* 默认遮着，但得能翻出来核对 —— 粘错一位是常事，
+              而错了之后的表现是「连不上」，光看一堆圆点排不出来 */}
+          <button className="btn" onClick={() => setShowKey((v) => !v)}>
+            {showKey ? '隐藏' : '显示'}
+          </button>
+        </div>
+        <div className="ai-field">
+          <span className="ai-label">模型名</span>
+          <input
+            className="find-input"
+            value={prefs.aiModel}
+            placeholder="deepseek-v4-flash"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => update({ aiModel: e.target.value })}
+          />
+        </div>
+        <div className="group-foot">
+          <button className="btn btn-primary" onClick={() => void testAi()} disabled={aiTesting}>
+            {aiTesting ? '测试中…' : '测试连接'}
+          </button>
+          <span className="ai-hint">Key 明文存在 library.db 里（跟其它设置同一张表）</span>
+        </div>
+        {aiTest && (
+          <p className="ai-result" data-ok={aiTest.ok ? 'true' : 'false'}>
+            {aiTest.msg}
+          </p>
+        )}
+      </div>
+      <div className="group">
         <div className="group-head">书库目录</div>
         <p className="group-desc">
           引用式书库：只扫描建索引，<b>不改名、不搬动、不复制</b>你的书。
@@ -444,7 +554,6 @@ export default function SettingsPanel({
           </button>
         </div>
       </div>
-
       <div className="group">
         <div className="group-head">清理失效图书</div>
         <p className="group-desc">
@@ -505,7 +614,6 @@ export default function SettingsPanel({
           </>
         )}
       </div>
-
       <div className="group">
         <div className="group-head">标签</div>
         <p className="group-desc">
@@ -592,7 +700,6 @@ export default function SettingsPanel({
           </div>
         )}
       </div>
-
       <div className="group">
         <div className="group-head">主题与排版</div>
         <p className="group-desc">
@@ -600,44 +707,6 @@ export default function SettingsPanel({
         </p>
         <TypeControls />
       </div>
-
-      <div className="group">
-        <div className="group-head">全文搜索索引</div>
-        <p className="group-desc">
-          全文搜索需要先把每本书的正文抽出来存一份可搜索的副本（<b>只读</b>：不改动、
-          不搬动原文件，删掉只是下次要重建）。抽正文用与阅读引擎同一套解析：
-          EPUB / MOBI / AZW3 / FB2 直接抽，TXT / Markdown / HTML 剥掉标记，
-          DOC 之类要先在本应用里打开过一次（那样才会经过 Calibre 转换）。
-          PDF 暂不建索引。
-        </p>
-        <div className="dir-row">
-          <span className="dir-path">
-            {status === null
-              ? '正在读取…'
-              : `已索引 ${status.indexed} / ${status.books} 本 · ${status.chars.toLocaleString()} 字`}
-          </span>
-          {status && status.indexed < status.books && <span className="pill">未完成</span>}
-        </div>
-        {problems.length > 0 && (
-          <p className="group-desc">
-            上次没建成的：
-            {problems.map((p) => `${p.title}（${p.reason}）`).join('；')}
-          </p>
-        )}
-        <div className="group-foot">
-          <button className="btn btn-primary" onClick={() => build()} disabled={building}>
-            {building ? '正在建立索引…' : '建立索引'}
-          </button>
-          {/* 重建：抽正文的规则以后若调整，已有索引不会自己更新，得能强制重抽 */}
-          <button className="btn" onClick={() => build(true)} disabled={building || !status?.indexed}>
-            强制重建
-          </button>
-          <button className="btn" onClick={dropIndex} disabled={building || !status?.indexed}>
-            清除索引
-          </button>
-        </div>
-      </div>
-
       <div className="group">
         <div className="group-head">离线词典</div>
         <p className="group-desc">
@@ -693,9 +762,6 @@ export default function SettingsPanel({
           </button>
         </div>
       </div>
-
-      {/* 划词的第二个去处：往外走。上一块（离线词典）是「不联网」的，
-          这一块是「联网」的 —— 两者同源（都从划词开始），所以挨着放 */}
       <div className="group">
         <div className="group-head">网上探索</div>
         <p className="group-desc">
@@ -717,7 +783,6 @@ export default function SettingsPanel({
           </select>
         </div>
       </div>
-
       <div className="group">
         <div className="group-head">阅读引擎</div>
         <p className="group-desc">
@@ -755,9 +820,6 @@ export default function SettingsPanel({
           </button>
         </div>
       </div>
-
-      {/* 同步放在 AI 前面：AI 得先去服务商那边领 Key 才能用，
-          而同步只要有个网盘文件夹就能开，门槛低得多 */}
       <div className="group">
         <div className="group-head">多设备同步</div>
         <p className="group-desc">
@@ -864,82 +926,20 @@ export default function SettingsPanel({
         )}
       </div>
 
+
+
+
+
+
+      {/* 划词的第二个去处：往外走。上一块（离线词典）是「不联网」的，
+          这一块是「联网」的 —— 两者同源（都从划词开始），所以挨着放 */}
+
+
+      {/* 同步放在 AI 前面：AI 得先去服务商那边领 Key 才能用，
+          而同步只要有个网盘文件夹就能开，门槛低得多 */}
+
       {/* AI 放到最后：它得先去服务商那边领一个 Key 才能用，
           不像前面那些「打开就能调」，不该占好位置 */}
-      <div className="group">
-        <div className="group-head">AI 随手问</div>
-        <p className="group-desc">
-          阅读时划一段话，浮层上会多一个「问 AI」——点了就在右侧抽屉里问它：
-          这句什么意思、这段话的背景、让它翻译或概括都行，还能接着追问。
-          走的是 <b>OpenAI 兼容</b>接口，商汤 / DeepSeek / 通义 / 本地 Ollama 通用，
-          下面点一个预设把地址和模型名填好，再粘上自己的 Key 就能用。
-        </p>
-        <div className="ai-presets">
-          {AI_PRESETS.map((p) => (
-            <button
-              key={p.label}
-              className="btn"
-              onClick={() => {
-                update({ aiBase: p.base, aiModel: p.model })
-                setAiTest(null)
-                onNotify(`已填好「${p.label}」的地址和模型名，还差你自己的 Key`)
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <div className="ai-field">
-          <span className="ai-label">服务地址</span>
-          <input
-            className="find-input"
-            value={prefs.aiBase}
-            placeholder="https://token.sensenova.cn/v1"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => update({ aiBase: e.target.value })}
-          />
-        </div>
-        <div className="ai-field">
-          <span className="ai-label">API Key</span>
-          <input
-            className="find-input"
-            type={showKey ? 'text' : 'password'}
-            value={prefs.aiKey}
-            placeholder="sk-…（本地模型可以留空）"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => update({ aiKey: e.target.value })}
-          />
-          {/* 默认遮着，但得能翻出来核对 —— 粘错一位是常事，
-              而错了之后的表现是「连不上」，光看一堆圆点排不出来 */}
-          <button className="btn" onClick={() => setShowKey((v) => !v)}>
-            {showKey ? '隐藏' : '显示'}
-          </button>
-        </div>
-        <div className="ai-field">
-          <span className="ai-label">模型名</span>
-          <input
-            className="find-input"
-            value={prefs.aiModel}
-            placeholder="deepseek-v4-flash"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => update({ aiModel: e.target.value })}
-          />
-        </div>
-        <div className="group-foot">
-          <button className="btn btn-primary" onClick={() => void testAi()} disabled={aiTesting}>
-            {aiTesting ? '测试中…' : '测试连接'}
-          </button>
-          <span className="ai-hint">Key 明文存在 library.db 里（跟其它设置同一张表）</span>
-        </div>
-        {aiTest && (
-          <p className="ai-result" data-ok={aiTest.ok ? 'true' : 'false'}>
-            {aiTest.msg}
-          </p>
-        )}
-      </div>
     </div>
   )
 }
