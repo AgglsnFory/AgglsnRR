@@ -616,9 +616,11 @@ html[data-os='mac'] .titlebar {
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  /* 原来顶部有分组标题「书库」（`.rail-section` 的 padding-top: 6px）顶着那 6px，
-     标题删掉后要自己补回来，不然第一项会贴着窗口上沿 */
-  padding: 6px 10px 10px;
+  /* 上边距 16px：分组标题删掉之后原本是 6px（那 6px 是标题原来顶着的基线），
+     主人先让整体下移 30px 试了试，16px 是回退 20px 之后定的。
+     留 6px 垫底是为了别让第一项贴死窗口上沿 —— 那道分组标题没了，
+     窗口顶边就是唯一的参照，留一点呼吸总比顶着好。 */
+  padding: 16px 10px 10px;
   overflow-y: auto;
 }
 
