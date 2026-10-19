@@ -324,6 +324,8 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const stageRef = useRef<HTMLDivElement>(null)
   /** 纸上放复印件的那块（.flip-page）。页码同步以它为基准 */
   const flipPageRef = useRef<HTMLSpanElement>(null)
+  /** 常驻的翻页纸元素（.flip）本身。打断重播时靠它直接操作过渡，避免重挂载丢 iframe 副本缓存 */
+  const flipRef = useRef<HTMLSpanElement>(null)
   const pageMirror = useRef(new PageMirror())
   const latest = useRef({ locator: book.locator ?? '', percent: book.percent || 0 })
   const saveTimer = useRef<number | null>(null)
@@ -746,46 +748,69 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
       // iframe 里，宿主文档的 getSelection() 永远是空的，读它等于没判断。
       if (Date.now() - lastSelectAt.current < 600) return
 
-      // 滚动模式没有「页」可翻；动画开关关掉时直接跳页
+      // 滚动模式没有「页」可翻；动画开关关掉时直接跳页（无锁，连点不丢）
       if (prefs.readerMode !== 'paginated' || !prefs.pageAnim) {
         go()
         return
       }
-      if (flipping.current) return
-      flipping.current = true
+
       setTourOn(false) // 已经会翻了，不用再教
+
+      // ⚠️ 手速快于动画时长时的策略（2026-10-19 改）：
+      // 不再「丢弃」多余的按键（旧版 420ms 锁把快按直接吞了），也不「排队补翻」
+      // （那样只有第一页有动画、其余静默跳，看不出在翻）。而是**每一按都播一段动画**——
+      // 动画进行中又来新按键，就把上一段**瞬间无过渡归位**到起点、清掉它的计时器，
+      // 立刻重播这一段。结果：每按一下都能看见翻页（知道在翻）；快速连按时上一段
+      // 被打断重来，但**页一页都不丢**（每次按键都实打实 go() 了一页）。
+      const el = flipRef.current
+      if (flipTimer.current) {
+        // 上一段还在播：打断它。把纸瞬间拉回 phase 0（关掉过渡 + 强制 reflow 提交），
+        // 这样待会儿从重播的 phase 0 → phase 1 是「从起点往前滑」，而不是「先倒滑回来再滑」。
+        window.clearTimeout(flipTimer.current)
+        flipTimer.current = null
+        if (el) {
+          el.style.transition = 'none'
+          el.setAttribute('data-phase', '0')
+          void el.offsetWidth // 强制回流，让「无过渡的归位」成为新起点
+        }
+      }
 
       // ① 复印「要翻走的那一页」贴到纸上。必须在 go() **之前**：
       //    go() 一执行，那一页在文档里就不存在了，只能提前留一份。
       const src = nav.pageSource?.() ?? null
       const host = flipPageRef.current
-      pageMirror.current.sync(host, src)
+      if (host && src) pageMirror.current.sync(host, src)
 
       // 引擎给不出「当前这一幅」时，纸上就是一块**纯纸色**在滑 —— 比"没有动画"更难看，
-      // 而且很容易被当成"翻页坏了"。这种时候直接跳页。
+      // 而且很容易被当成"翻页坏了"。这种时候直接跳页（兜底）。
       // （2026-09-29 真机诊断已定案：四家引擎的源都给得出来、副本也贴得上，这条只是兜底。）
       if (!src) {
+        if (el) el.style.transition = ''
         flipping.current = false
         go()
+        setFlip(null)
         return
       }
 
-      // ② 纸落地 + 换页，落在**同一帧**里。
-      //    flushSync：两者必须在**同一次提交**里刷出去。否则换页可能抢在纸前面绘制，
-      //    那一帧底下已经是新页、纸却还没盖上 —— 整幅文字当场换掉，正是要避免的那个闪。
-      //    同一次提交 ⇒ 同一次布局 ⇒ 同一帧绘制，中间没有帧可露。
+      flipping.current = true
+
+      // ② 纸落地（phase 0）+ 换页，落在**同一帧**里（flushSync 同一次提交，中间没有帧可露）。
+      //    还原过渡：归位时临时关掉的过渡要在这里打开，重播的 phase 0 → phase 1 才会滑。
       flushSync(() => {
         setFlip({ dir, phase: 0 })
-        go()
       })
+      if (el) el.style.transition = ''
+      go()
 
       // ③ 下一帧起滑（等浏览器画过上一步那一帧，transition 才有起点可以插值）。
-      // 计时器复用同一个 ref：两段永远不会同时挂着，卸载时清掉的就是当前那一段。
+      //    计时器复用同一个 ref：两段永远不会同时挂着，打断时清掉的就是上一段。
       flipTimer.current = window.setTimeout(() => {
         setFlip({ dir, phase: 1 })
         flipTimer.current = window.setTimeout(() => {
           setFlip(null)
+          if (el) el.style.transition = ''
           flipping.current = false
+          flipTimer.current = null
         }, FLIP_MS + 60)
       }, FLIP_START_DELAY)
     },
@@ -1786,6 +1811,7 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 静止时用 data-idle 整张收起来，既不占画面也不挡字。 */}
             {showTapZones && (
               <span
+                ref={flipRef}
                 className="flip"
                 data-dir={flip?.dir ?? 'next'}
                 data-phase={flip ? flip.phase : 0}
