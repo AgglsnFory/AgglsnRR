@@ -493,8 +493,17 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
         marginX: prefs.marginX,
         fontSize: prefs.fontSize,
         measure: prefs.measure,
+        gutter: prefs.gutter,
       }),
-    [stageW, prefs.spread, prefs.readerMode, prefs.marginX, prefs.fontSize, prefs.measure],
+    [
+      stageW,
+      prefs.spread,
+      prefs.readerMode,
+      prefs.marginX,
+      prefs.fontSize,
+      prefs.measure,
+      prefs.gutter,
+    ],
   )
 
   /**

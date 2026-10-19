@@ -490,6 +490,21 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
         onChange={(v) => update({ marginX: v })}
       />
       <Slider
+        label="中缝宽度"
+        value={prefs.gutter}
+        min={0}
+        max={200}
+        step={4}
+        suffix=" px"
+        disabled={!(prefs.readerMode === 'paginated' && prefs.spread)}
+        note={
+          prefs.readerMode === 'paginated' && prefs.spread
+            ? '左右两页正文之间的装订空白 —— 只调中缝，不影响「额外页内留白」'
+            : '开「双页对开」才能调中缝'
+        }
+        onChange={(v) => update({ gutter: v })}
+      />
+      <Slider
         label="上下边距"
         value={prefs.marginY}
         min={8}

@@ -684,10 +684,32 @@ export default function FoliateReader({
 
   if (error) return <div className="loading">打开失败：{error}</div>
 
+  /**
+   * 宿主宽度**不一定等于纸宽**。
+   *
+   * 中缝大到 foliate 的五列网格塞不下时（真实下限是 `中缝 ≤ 外白边`，推导见
+   * bookFrame.ts 的 build()），宿主必须比纸宽 `2·(中缝 − 外白边)` 才能让外白边
+   * 定住。多出来的那两条长在纸外面，被 `.book-frame` / `.reader-host` 的
+   * `overflow: hidden` 裁掉 —— 看不见，但「调中缝不动额外留白」靠的就是它。
+   *
+   * 平时（中缝 ≤ 外白边，也是默认值所在的那一段）hostW === frameW，
+   * 这里与旧渲染**逐像素相同**，不存在回归。
+   */
+  const hostW = frame.hostW
   return (
     <div className="reader-fill">
       {!ready && <div className="loading">正在排版…</div>}
-      <div ref={hostRef} className="reader-fill" />
+      <div
+        ref={hostRef}
+        className="reader-fill"
+        style={{
+          position: 'absolute',
+          top: 0,
+          height: '100%',
+          left: (frame.frameW - hostW) / 2,
+          width: hostW,
+        }}
+      />
     </div>
   )
 }

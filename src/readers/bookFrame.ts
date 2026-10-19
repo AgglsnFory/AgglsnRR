@@ -24,8 +24,24 @@
 
 /** 纸张外缘到窗口边缘的书桌留白。全屏阅读 = 0 */
 export const DESK_INSET = 0
-/** 中缝：左右两页正文之间的空档，相当于实体书的内白边 */
+/**
+ * 中缝**默认值**（px）：左右两页正文之间的空档，相当于实体书的内白边。
+ *
+ * ⚠️ 这只是 `Prefs.gutter` 的初值。中缝宽度已交给用户调节（见 `Prefs.gutter`），
+ * 几何函数 `build / frameWForTextW / computeFrame` 全部改用传入的 `gutterPx`。
+ */
 export const GUTTER = 72
+/**
+ * 外白边的**固定基准**：用户的「额外页内留白」（`marginX`）就加在它上面。
+ *
+ * ⚠️ 关键约束：它**不跟中缝走**。中缝滑块只改「两页正文之间的空档」，
+ * 外白边始终 = BASE_OUTER + marginX。
+ *
+ * 曾经的写法是 `outer = 中缝 + marginX`（把「外白边不小于内白边」写进几何），
+ * 后果是：双页把中缝拉大后切回单页，单页左右白边也跟着变宽 ——
+ * 主人明确要求「调中缝不能影响额外页内留白」，所以两者必须解耦。
+ */
+export const BASE_OUTER = 72
 /** 单页正文宽度的下限。再窄一行放不下几个汉字时，宁可降级单页 */
 export const MIN_TEXT_W = 300
 
@@ -134,33 +150,70 @@ export interface BookFrame {
    * 翻页热区就铺在这一条里：整条都是空白，所以永远不会挡住字。
    */
   outerPad: number
+  /**
+   * **给 foliate 的宿主宽度**（不是纸张宽度）。
+   *
+   * 平时等于 `frameW`（宿主就是纸），只有中缝大到 foliate 的网格塞不下时才比纸宽
+   * —— 那时宿主两头会伸出纸外，靠 `.book-frame` / `.reader-host` 的
+   * `overflow: hidden` 裁掉。看不出来，但外白边因此稳住了。推导见 build() 上面那段。
+   */
+  hostW: number
 }
 
 /**
- * foliate 的 #top 是一张五列网格（paginator.js 的内联样式）：
+ * foliate 的 #top 是一张五列网格（paginator.js:469-475 的内联样式）：
  *
  *     [HG][HG][track3][HG][HG]      HG = --_gap/2
- *     #container 跨中间三列        → C = 2HG + track3
- *     track3 的上限 = --_max-width − --_gap = maxInline·cols − g%·纸张宽
+ *     #container 跨中间三列        → C = 2HG + track3 = g + track3
+ *     track3 的上限 = --_max-width − --_gap = maxInline·cols − g
  *
- * ⚠️ 注意上限里的 `--_gap` 是**百分比按纸张宽解析**得到的 px，不是 foliate 算出的 gap。
- *    两个值都等于 g%·P，所以 track3 吃满上限时正好与 2HG 抵消：
+ * ⚠️ `--_gap` 是**百分比**（我们传 `gapPct`），它在 grid-template-columns 里
+ *    按 **#top 的宽度**（也就是宿主宽度 H，不是容器宽 C）解析：
  *
- *     C   = g%·P + (maxInline·cols − g%·P) = maxInline·cols
- *     gap = g/(1−g) · C
+ *         g = a · H          （a = gapPct/100）
  *
- * 于是 `g = GUTTER / (GUTTER + C)` 就能让 gap 精确等于 GUTTER 像素；
- * 而 列宽 = C/cols − gap、外白边 = (P−C)/2 + gap/2 全部随之确定。
+ *    而 iframe 里真正的栏间距是 paginator.js:727 那条反解出来的
+ *    `gapCss = a/(1−a) · C`。要让 gapCss 正好等于用户要的中缝，就取
+ *    `a = gutter / (gutter + C)`（此时 a·H 按宿主宽解析出来的 g 也就等于 gutter，
+ *    前提是 H = C + gutter —— 见下面那条铁律）。
  *
- * 前提是 track3 真能吃满上限（P ≥ C + GUTTER）。本文件按
- * C = P − GUTTER − 2·marginX 反推，这个条件恒成立。
+ * ---- 外白边为什么会被中缝顶大（2026-10-19 第二次真机诊断的结论）----
+ *
+ * 正文左缘离纸边的距离 = 网格左边两条轨道 + iframe 自己的左内边距：
+ *
+ *     outer = col1 + gapCss/2
+ *     col1 ≥ g/2 = a·H/2                      （轨道 1 是 minmax(g/2, 1fr)）
+ *     gapCss/2 = gutter/2                     （反解保证栏间距就是 gutter）
+ *
+ * 代入 a = gutter/(gutter + C)、H ≥ C：
+ *
+ *     outer ≥ gutter·H / (2(gutter+C)) + gutter/2 ≥ gutter/2 + gutter/2 = gutter
+ *
+ * **也就是 outer 恒 ≥ gutter，跟怎么调参数无关。** 容器不可能比宿主宽，
+ * 于是「保住 outer 不变」等价于 `H ≥ C + gutter`：
+ *
+ *     H ≥ (W − 2·outer + gutter) + gutter
+ *
+ * 宿主 = 纸（H = W）时代进去只剩 `gutter ≤ outer` —— 这就是主人实测的
+ * 「中缝一过 70 出头（他的 outer 正好 72）外白边就跟着一起涨」。
+ * 那不是算错，是 foliate 的网格里**结构性**的下限；我上一版把上限猜成
+ * 2·outer（176）是错的，差了一倍，所以 92~176 这一段仍然在涨。
+ *
+ * 唯一的出路：**让宿主比纸宽**。H = C + gutter 时上面取等号，
+ * outer 精确等于 `BASE_OUTER + marginX`，与中缝完全无关；
+ * 宿主多出来的那 2·(gutter − outer) 全长在纸外面，被 overflow:hidden 裁掉。
+ * 见 BookFrame.hostW。
  */
-function build(cols: 1 | 2, frameW: number, marginX: number): BookFrame {
-  const gutter = cols === 2 ? GUTTER : 0
-  // 外白边 = 内白边 + 用户额外留白（实体书里外白边从不小于内白边）
-  const outer = GUTTER + marginX
-  // 容器宽：由 外白边 = (frameW − C)/2 + GUTTER/2 反解；单页没有中缝，直接按外白边收
-  const container = cols === 2 ? frameW - GUTTER - marginX * 2 : frameW - outer * 2
+function build(cols: 1 | 2, frameW: number, marginX: number, gutterPx: number): BookFrame {
+  const gutter = cols === 2 ? gutterPx : 0
+  // 外白边 = 固定基准 + 用户额外留白。**与中缝无关** —— 中缝只管两页之间的空档
+  const outer = BASE_OUTER + marginX
+  // 容器宽：由 outer = (frameW − C)/2 + gutter/2 反解
+  //   C = frameW − 2·outer + gutter
+  // 单页没有中缝，直接按外白边收。
+  // ⚠️ 中缝 > 2·outer 时 C 会超过纸张 —— 不钳。正文由宿主宽度兜住
+  //    （见 hostW），钳了反而把 outer 顶大，那正是要修的病。
+  const container = cols === 2 ? frameW - outer * 2 + gutterPx : frameW - outer * 2
   const maxInline = Math.round(container / cols)
   const size = maxInline * cols // 实际容器宽（foliate 内部按整数 px 算）
   const textW = maxInline - gutter // 实际渲染出来的列宽
@@ -173,10 +226,13 @@ function build(cols: 1 | 2, frameW: number, marginX: number): BookFrame {
     contentW,
     frameW,
     maxInline,
-    gapPct: cols === 2 ? (GUTTER / (GUTTER + size)) * 100 : 0,
-    // 用反解式而不是 GUTTER+marginX：前者把 maxInline 取整的零头也算进去，
+    gapPct: cols === 2 ? (gutterPx / (gutterPx + size)) * 100 : 0,
+    // 用反解式而不是 outer + gutter/2：前者把 maxInline 取整的零头也算进去，
     // 热区宽度才不会比真实的空白带多出半像素。
     outerPad: (frameW - size) / 2 + gutter / 2,
+    // 宿主宽 = 容器 + 一条中缝。中缝小的时候它还不如纸宽，那就照旧用纸宽
+    // （那种情况网格本来就有富余，外白边已经恒定了）。
+    hostW: cols === 2 ? Math.max(frameW, size + gutterPx) : frameW,
   }
 }
 
@@ -184,11 +240,13 @@ function build(cols: 1 | 2, frameW: number, marginX: number): BookFrame {
  * `build()` 的**逆运算**：要让单列正文宽正好等于 textW，纸张该多宽。
  *
  * 和 build() 是同一组公式的正反面，改一处必须同步改另一处：
- *   双页  container = frameW − GUTTER − 2·marginX，textW = container/2 − GUTTER
- *   单页  container = frameW − 2·(GUTTER + marginX)，textW = container
+ *   双页  container = frameW − 2·outer + gutterPx，textW = container/2 − gutterPx
+ *   单页  container = frameW − 2·outer，textW = container
+ * 其中 outer = BASE_OUTER + marginX（与中缝无关）。
  */
-function frameWForTextW(cols: 1 | 2, textW: number, marginX: number): number {
-  return cols === 2 ? 2 * (textW + GUTTER) + GUTTER + marginX * 2 : textW + 2 * (GUTTER + marginX)
+function frameWForTextW(cols: 1 | 2, textW: number, marginX: number, gutterPx: number): number {
+  const outer = BASE_OUTER + marginX
+  return cols === 2 ? 2 * textW + gutterPx + outer * 2 : textW + outer * 2
 }
 
 export interface FrameInput {
@@ -202,6 +260,13 @@ export interface FrameInput {
   fontSize: number
   /** 版面宽度档位。省略 = 满宽（纸张随窗口铺满），与旧行为一致 */
   measure?: MeasureKey
+  /**
+   * 双页中缝宽度（px）。
+   *
+   * 只影响「两页正文之间的空档」：外白边用的是固定的 BASE_OUTER + marginX，
+   * 不跟这个值走。单页模式不使用它，但双页降级判定要按它留位置。
+   */
+  gutter: number
 }
 
 export function computeFrame({
@@ -210,25 +275,50 @@ export function computeFrame({
   marginX,
   fontSize,
   measure = 'full',
+  gutter,
 }: FrameInput): BookFrame {
   // 纸张最多铺满整个窗口。窄窗口留个地板，免得算出没有意义的负数
   const avail = Math.max(MIN_TEXT_W + GUTTER * 2, Math.floor(stageW) - DESK_INSET * 2)
-  // 双页要放得下两页 MIN_TEXT_W 的正文，否则老实降级单页
-  const spreadW = Math.floor((avail - GUTTER - marginX * 2) / 2) - GUTTER
+  const outer = BASE_OUTER + marginX
+  /**
+   * ⚠️ 中缝**不再钳上限**。
+   *
+   * 上一版钳在 2·outer，理由写的是「foliate 把 gap 的一半算进外白边」——
+   * 那个推导漏了网格左边还有一条 `--_gap/2` 的轨道，真实下限是 outer ≥ gutter
+   * 而不是 outer ≥ gutter/2。钳在 176 等于根本没钳（92 那里就已经开始涨了），
+   * 主人报的「过了 70 就跟着涨」正是这个（他的 outer = 72）。
+   * 正确的解不是钳，而是把宿主放宽（bookFrame 的 hostW），这样任意中缝都成立。
+   */
+  const g = Math.max(0, gutter)
+
+  // 双页要放得下两页 MIN_TEXT_W 的正文 + 一条中缝 + 两侧外白边，否则老实降级单页。
+  // 外白边固定 = BASE_OUTER + marginX，与中缝无关。
+  const spreadW = Math.floor((avail - outer * 2 - g) / 2)
   const cols: 1 | 2 = wantSpread && spreadW >= MIN_TEXT_W ? 2 : 1
 
   // 版面宽度上限：目标字数 × 字号 → 反解成纸张宽度，再跟窗口取小。
   // 只在窗口**比目标宽**时生效；窗口本来就窄的话 cap ≥ avail，min() 放行 ——
   // 物理上放不下的行宽，任何档位都变不出来，此时「满宽」本就是唯一可能。
   const chars = MEASURE_CHARS[measure]
-  if (chars === 0) return build(cols, avail, marginX)
+  if (chars === 0) return build(cols, avail, marginX, g)
 
-  const full = build(cols, avail, marginX)
+  /**
+   * ⚠️ 反解纸张宽度时固定用**默认中缝 GUTTER**，不跟用户的中缝走。
+   *
+   * 用一个会变的中缝反解，会得到「中缝越大 → 纸张越宽」（要保住行宽就得多给纸），
+   * 而纸张一旦撞上窗口就被 min() 钳住 —— 于是纸张宽忽宽忽窄、正文宽还会跌进
+   * 兜底比例（实测「适中」档中缝 120→160 时纸张 1592→1474、正文 648→569）。
+   * 用户要的是「中缝只吃正文，纸和留白都别动」，所以基准钉死。
+   */
+  const base = build(cols, avail, marginX, GUTTER)
   const target = chars * fontSize
   // 目标行宽够得到就用它（1920 下「适中=36 字、窄=28 字」正是这条）；
   // 够不到时退到比例兜底 —— 宁可比设计目标窄一点，也不能什么都不做
-  const textW = target <= full.textW ? target : full.textW * MEASURE_RATIO[measure]
-  const cap = frameWForTextW(cols, textW, marginX)
+  const textW = target <= base.textW ? target : base.textW * MEASURE_RATIO[measure]
+  const cap = frameWForTextW(cols, textW, marginX, GUTTER)
+  const capped = build(cols, Math.min(avail, Math.round(cap)), marginX, g)
 
-  return build(cols, Math.min(avail, Math.round(cap)), marginX)
+  // 中缝极大时，被收窄的纸再扣掉中缝就可能算出负数正文宽 —— 那种情况退回满宽，
+  // 宁可放弃「适中/窄」这一档，也不能把正文挤没。
+  return capped.textW >= MIN_TEXT_W ? capped : build(cols, avail, marginX, g)
 }
