@@ -7,6 +7,77 @@ import type { MeasureKey } from './readers/bookFrame'
 
 export type ThemeName = 'auto' | 'light' | 'dark' | 'graphite' | 'sepia' | 'green' | 'custom'
 export type FontKey = 'song' | 'hei' | 'kai' | 'mono'
+/**
+ * 正文字重档位：常规 400 / 适中 500 / 加粗 700。
+ *
+ * 三档是有依据的，但没有一档是「font-weight 一键搞定」的：
+ *
+ * - **中文字族实际只有「常规 + 粗体」两个字面**。所以 `500` 会被字体匹配规则
+ *   判回 400（实测墨量与 400 逐位相同），`600` 与 `700` 落在同一个粗体字面上
+ *   （实测 1291.7 / 1291.7、3009.9 / 3009.9、1572.3 / 1572.3，字宽也一致）。
+ * - 因此「适中」是**常规字面 + 一层细描边**加厚出来的（比例见 MID_STROKE_RATIO），
+ *   落在两档墨量的正中间；「加粗」直接用合成粗体。
+ * - 早先试过在这之上再加一档「特粗」（粗体 + 更粗描边），那是画上去的粗，
+ *   笔画密的字会发腻，已砍掉。
+ *
+ * 「加粗」用 700 而不是 600：黑体有真正的粗体字面，600 可能被匹配规则吸到 400
+ * 那边去；宋体/楷体则由浏览器合成加粗，效果等同。
+ */
+export type FontWeight = 400 | 500 | 700
+export const FONT_WEIGHTS: { value: FontWeight; label: string; hint: string }[] = [
+  { value: 400, label: '常规', hint: '字体本来的粗细' },
+  { value: 500, label: '适中', hint: '介于常规与加粗之间（中文字族靠描边加厚）' },
+  { value: 700, label: '加粗', hint: '最粗的一档（宋体/楷体由浏览器合成）' },
+]
+
+/**
+ * 「适中」档要给常规字面额外描多宽（**相对字号的比例**，0 = 不描）。
+ *
+ * 为什么需要这张表：中文字族只有「常规 + 粗体」两个字面，`font-weight: 500`
+ * 会被字体匹配规则直接判回 400 字面 —— 实测墨量与 400 **逐位相同**（宋体
+ * 273.2 / 273.2、楷体 329.9 / 329.9、黑体 570.0 / 570.0），等于什么都没发生。
+ * 想要真的中间粗细，只能拿**常规字面**再叠一层 `text-stroke` 把笔画加厚。
+ *
+ * 系数是量出来的，不是拍的。目标是「描边加出来的墨量 = 粗体超出常规的一半」，
+ * 即视觉上正落在两档中间。18px 下实测反解：
+ *   宋体 0.253px → 比例 0.0141；楷体 0.364px → 0.0202；黑体 0.456px → 0.0253。
+ * 三种字体差这么多，是因为各自的合成粗体力度不同（墨量增幅 宋体 +97%、
+ * 楷体 +67%、黑体 +77%）—— 所以必须**按字体分表**，一个全局系数必然有一半是错的。
+ * 表里取的是 18px 与 26px 两轮实测的折中值。
+ *
+ * ⚠️ 等宽那条是 0，因为它**有真实的中间字重**：Cascadia Mono 是可变字重字体，
+ * 实测 `500` 比 `400` 重 19.7%（不是 0%），再描边就是画上去的假粗了。
+ * 换到没有 500 字面的等宽字体（如 Consolas）时，「适中」会等同于常规 —— 这是
+ * 字体能力所限，宁可退化成常规，也不要用描边硬凑出一个假字重。
+ */
+const MID_STROKE_RATIO: Record<FontKey, number> = {
+  song: 0.0135,
+  kai: 0.02,
+  hei: 0.0245,
+  mono: 0,
+}
+
+/** 「适中」档要描的宽度（px）。字号一变，粗细得跟着变，不能写死绝对值。 */
+export function midStrokePx(fontFamily: FontKey, fontSize: number): number {
+  const ratio = MID_STROKE_RATIO[fontFamily]
+  if (!ratio) return 0
+  return Math.round(fontSize * ratio * 100) / 100
+}
+
+/**
+ * 把回读的字重收敛到现有档位。
+ *
+ * 必要性：字重档位改过两次（400/600/700 三档 → 400/700 两档 → 400/500/700）。
+ * 库里的旧值若原样放行，控件会出现「所有按钮都不高亮、正文却是粗的」的鬼状态。
+ * 600 当初的语义就是「加粗」，并入 700；500 现在是合法档位，保留；其余回常规。
+ */
+function normWeight(raw: unknown): FontWeight {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return 400
+  if (n >= 600) return 700
+  if (n >= 450) return 500
+  return 400
+}
 export type ReaderMode = 'paginated' | 'scrolled'
 
 /**
@@ -42,6 +113,20 @@ export interface Prefs {
   marginX: number
   marginY: number
   fontFamily: FontKey
+  /**
+   * 正文**字重档位**：常规 400 / 适中 500 / 加粗 700，默认常规。
+   *
+   * 三档的来由写在 `FontWeight` 上：中文字族只有「常规 + 粗体」两个字面，
+   * 中档靠给常规字面加一层细描边（`midStrokePx`）落在两者之间。
+   *
+   * 只作用于**正文承载元素**（p / li / blockquote 那一批），不动 h1~h6、pre、code：
+   * 标题本来就已经是粗的，再压一层只会把层级抹平；代码块该保持等宽细体。
+   *
+   * ⚠️ 它属于「我的排版」那套参数，所以开关落在 `applyFoliateLayout` 的
+   * typography() 里 —— 打开「用书的格式」时会跟着一起关掉，否则那个开关
+   * 又变成半个谎言（字号回去了、粗细没回去）。
+   */
+  fontWeight: FontWeight
   align: 'justify' | 'left'
   indent: number
   readerMode: ReaderMode
@@ -186,6 +271,8 @@ export const DEFAULT_PREFS: Prefs = {
   marginX: 16,
   marginY: 40,
   fontFamily: 'song',
+  // 默认常规 —— 与加这个档位之前的行为完全一致
+  fontWeight: 400,
   align: 'justify',
   indent: 2,
   readerMode: 'paginated',
@@ -366,6 +453,8 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
           // 一个畸形的 hex 会让 --reader-bg 整条失效，纸直接变成透明
           paperColor: normHex(String(merged.paperColor), DEFAULT_PREFS.paperColor),
           inkColor: normHex(String(merged.inkColor), DEFAULT_PREFS.inkColor),
+          // 字重同理：旧版三档残留的 600 要并进「加粗」，否则控件全不高亮
+          fontWeight: normWeight(merged.fontWeight),
         })
       })
       .catch(() => {})

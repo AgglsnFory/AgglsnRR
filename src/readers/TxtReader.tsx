@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { FONT_FAMILIES } from '../prefs'
+import { FONT_FAMILIES, midStrokePx } from '../prefs'
 import type { PagePos, ReaderProps, TocItem } from './types'
 
 interface Chapter {
@@ -177,6 +177,9 @@ export default function TxtReader({
     prefs.lineHeight,
     prefs.letterSpacing,
     prefs.fontFamily,
+    // 加粗会把每个字撑宽 → 每列能放的字变少 → 列数、页数都得重算。
+    // 漏了这一项的症状是「一开加粗，页码就停在那里不再变化、翻到底也翻不完」。
+    prefs.fontWeight,
   ])
 
   const pageCount = scrolled ? 1 : pages
@@ -311,11 +314,20 @@ export default function TxtReader({
 
   const chapter = chapters[index]
   const body = paragraphs(chapter.text)
+  /* 「适中」档的描边宽度：中文字族没有 500 字面，`font-weight: 500` 会被匹配
+     规则判回 400，所以靠描边把常规字面加厚到两档中间（按字体分表，见 prefs 的
+     MID_STROKE_RATIO）。等宽字体有真的 500 字面，返回 0，不加描边。
+     加粗档不叠描边 —— 那就是已被砍掉的「特粗」。 */
+  const midStroke = prefs.fontWeight === 500 ? midStrokePx(prefs.fontFamily, prefs.fontSize) : 0
   const typeStyle = {
     fontSize: `${prefs.fontSize}px`,
     lineHeight: prefs.lineHeight,
     letterSpacing: `${prefs.letterSpacing}em`,
     fontFamily: FONT_FAMILIES[prefs.fontFamily].css,
+    /* TXT 没有「书的格式」可言，所以字重这一档永远生效（不像 EPUB 会被
+       「用书的格式」整套关掉）。 */
+    fontWeight: prefs.fontWeight,
+    WebkitTextStroke: midStroke > 0 ? `${midStroke}px currentColor` : undefined,
     textAlign: prefs.align,
     textIndent: `${prefs.indent}em`,
   } as const

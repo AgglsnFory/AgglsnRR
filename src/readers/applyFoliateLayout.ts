@@ -1,4 +1,4 @@
-import { FONT_FAMILIES, readerColors } from '../prefs'
+import { FONT_FAMILIES, midStrokePx, readerColors } from '../prefs'
 import type { Prefs } from '../prefs'
 import type { BookFrame } from './bookFrame'
 
@@ -153,7 +153,48 @@ function typography(p: Prefs): string {
     body p, body li, body blockquote, body dd, body td, body th, body figcaption {
       text-align: ${p.align} !important;
     }
+    ${p.fontWeight > 400 ? boldRules(p) : ''}
     p { text-indent: ${p.indent}em !important; margin: 0 0 0.55em; }
     h1, h2, h3, h4, h5, h6, blockquote, li, td, th, figcaption, caption { text-indent: 0; }
+  `
+}
+
+/**
+ * 「文字加粗 / 适中」要注入的那一条。
+ *
+ * 三档里有两档需要「动手」：
+ * - **700 加粗** —— 直接给 `font-weight: 700`。宋体/楷体没有粗体字面，由浏览器
+ *   合成；黑体有真粗体，走真字面。
+ * - **500 适中** —— 中文字族没有 500 字面，`font-weight: 500` 会被匹配规则判回
+ *   400，等于没变。所以改成「常规字面 + 一层细描边」把笔画加厚，宽度由
+ *   `midStrokePx(字体, 字号)` 给出（按字体分表，理由见 prefs 的 MID_STROKE_RATIO）。
+ *   笔画加厚是**画在轮廓外**的，不参与字形度量 —— 字宽和断行都不变。
+ *   等宽字体有真的 500 字面，此时 `midStrokePx` 返回 0，就只剩干净的 500。
+ *
+ * 为什么**只在非默认档时才输出**、而不是永远输出 `font-weight: 400 !important`：
+ * 常规档若也写一条，等于顺手把书里本来就加粗的**整段/整个单元格**
+ * （诗集的题记、表格里的表头行之类，那种是直接命中段落元素自己的 font-weight）
+ * 一起压回常规 —— 用户只是想「不要我强加的粗」，不是想把书自己的强调也抹掉。
+ * 不输出就等于回到「书说了算」的原状，这才是 400 档该有的语义。
+ *
+ * 选择器与上面 line-height / font-family 那一组**完全一致**，理由也一致：
+ * 继承来的值永远输给直接命中，而 EPUB 里常有「p { font-weight: 400 }」这类规则。
+ * 刻意不含 h1~h6 / pre / code：标题本来就粗，再压一层只会把层级抹平；
+ * 代码块该保持等宽细体。
+ *
+ * ⚠️ 不加粗 `<span>` / `<strong>` / `<b>`：它们本来就该粗，且是**行内强调**，
+ * 与「整段正文加粗」不是一回事。加粗开启后它们仍保持自己的粗，视觉上不再区分
+ * —— 这是「整段都粗」的必然代价，用户自己选。
+ */
+function boldRules(p: Prefs): string {
+  // 只有「适中」档需要描边；加粗档叠了描边就成了那个已被砍掉的「特粗」
+  const strokePx = p.fontWeight === 500 ? midStrokePx(p.fontFamily, p.fontSize) : 0
+  // currentColor 跟着 shell() 里的 `color: <字色>` 走，深浅主题不用另写一份
+  const stroke = strokePx > 0 ? `\n      -webkit-text-stroke: ${strokePx}px currentColor;` : ''
+  return `
+    body p, body div, body li, body dd, body dt, body blockquote,
+    body td, body th, body figcaption, body caption, body section, body article {
+      font-weight: ${p.fontWeight} !important;${stroke}
+    }
   `
 }
