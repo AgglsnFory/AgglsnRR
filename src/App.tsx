@@ -384,8 +384,8 @@ export default function App() {
           onTab={setTab}
           libraryCount={books.length}
           recentCount={books.filter((b) => b.lastOpenedAt).length}
-          pendingCount={books.filter((b) => !isReadable(b.format)).length}
           noteCount={noteCount}
+          onNotify={notify}
         />
 
         <main className="main">

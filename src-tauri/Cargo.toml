@@ -2,8 +2,9 @@
 name = "bookshelf"
 version = "0.1.0"
 description = "极简电子书阅读器"
-authors = ["master"]
+authors = ["Young"]
 edition = "2021"
+license = "Mulan-PSL-2.0"
 
 [lib]
 name = "bookshelf_lib"

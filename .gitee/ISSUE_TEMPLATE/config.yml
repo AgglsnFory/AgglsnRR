@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 贡献指南
+    url: https://gitee.com/youngfuyi/agglsnread/blob/main/CONTRIBUTING.md
+    about: 提 Issue / PR 之前请先读这里，能让沟通更高效

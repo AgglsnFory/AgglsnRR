@@ -1,4 +1,5 @@
 import type { FC } from 'react'
+import AppMenu from './AppMenu'
 
 export type Tab = 'library' | 'recent' | 'search' | 'notes' | 'stats' | 'settings'
 
@@ -20,9 +21,9 @@ interface Props {
   onTab: (tab: Tab) => void
   libraryCount: number
   recentCount: number
-  pendingCount: number
   /** 高亮 + 笔记的条数（角标）。0 时不显示 */
   noteCount: number
+  onNotify: (message: string) => void
 }
 
 const GLYPH = {
@@ -40,14 +41,6 @@ const IconReading = () => (
   <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
     <path d="M8 4.5v8.2" />
     <path d="M2.5 3.6h2.9A2.6 2.6 0 0 1 8 5.2a2.6 2.6 0 0 1 2.6-1.6h2.9v7.9h-2.9A2.6 2.6 0 0 0 8 13.1a2.6 2.6 0 0 0-2.6-1.6H2.5z" />
-  </svg>
-)
-
-const IconSliders = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" {...GLYPH}>
-    <path d="M2.4 5.2h11.2M2.4 10.8h11.2" />
-    <circle cx="6" cy="5.2" r="1.7" />
-    <circle cx="10" cy="10.8" r="1.7" />
   </svg>
 )
 
@@ -81,8 +74,6 @@ const READ_ITEMS: { key: Tab; label: string; icon: FC }[] = [
   { key: 'search', label: '全文搜索', icon: IconSearch },
   { key: 'notes', label: '笔记与高亮', icon: IconNote },
   { key: 'stats', label: '阅读统计', icon: IconChart },
-  // 「设置」原来单独挂在「其他」分组下面。分组标题删掉之后，它就是这列的最后一项
-  { key: 'settings', label: '设置', icon: IconSliders },
 ]
 
 export default function Sidebar({
@@ -90,8 +81,8 @@ export default function Sidebar({
   onTab,
   libraryCount,
   recentCount,
-  pendingCount,
   noteCount,
+  onNotify,
 }: Props) {
   const countOf = (key: Tab) =>
     key === 'library'
@@ -119,16 +110,11 @@ export default function Sidebar({
 
   return (
     <aside className="rail">
-      {/* 「书库」与「其他」两个分组**合并**、标题一并删掉（2026-10-14 主人定的）：
-          现在「其他」下面只剩「设置」一项，一个单项撑一个分组标题纯属多余，
-          而两个标题把5 个入口切成两段，看着像两类不同的东西。
-          删掉之后一列到底：书库 → 全文搜索 → 笔记与高亮 → 阅读统计 → 设置。 */}
+      {/* 主导航一列到底：书库 → 最近在读 → 全文搜索 → 笔记与高亮 → 阅读统计。
+          底部那个「设置」入口已升级成一个菜单按钮（AppMenu）：设置、检查更新、
+          数据目录、意见反馈、关于、退出都在里面。 */}
       {READ_ITEMS.map(renderItem)}
-      {pendingCount > 0 && (
-        <div className="nav-note" title="这些格式还没接入阅读引擎">
-          {`${pendingCount} 本为待支持格式`}
-        </div>
-      )}
+      <AppMenu onTab={onTab} onNotify={onNotify} />
     </aside>
   )
 }

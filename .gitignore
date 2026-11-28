@@ -23,3 +23,7 @@ tools/dict-data
 design/epubcheck.json
 # 视觉自检样张要调真实模块时，用 esbuild 打出来的单文件 bundle（可重建，不进库）
 design/ui-check/*.bundle.js
+# 废弃方案暂存目录（书页转场等旧稿，不进库）
+.trash-transition/
+# WorkBuddy 本地会话记忆与工作记录，非项目源码，不进库
+.workbuddy/

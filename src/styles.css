@@ -719,17 +719,16 @@ html[data-os='mac'] .titlebar {
   color: rgba(255, 255, 255, 0.78);
 }
 
-.nav-note {
-  font-size: 11px;
-  color: var(--fg-faint);
-  padding: 5px 9px 2px;
-  line-height: 1.5;
+/* 底部菜单按钮置底：margin-top:auto 把它推到侧栏最下。
+   rail 是 flex column，auto 外边距会吃掉主导航以下的全部剩余空间。
+   原来这里单独放「设置」，后来升级成 AppMenu（设置/检查更新/数据目录/反馈/关于/退出）。 */
+.rail-footer {
+  margin-top: auto;
 }
 
-/* 分组标题（.rail-section）、.nav-action、.rail-spacer、.rail-footer、.rail-dir
-   这五块2026-10-14 删掉了：两个分组标题合并、「添加图书/添加目录」搬去顶栏、
-   「引用式书库 · 不改动原文件」那句删掉。于是侧栏只剩一列入口，不需要分组标题，
-   也不需要 spacer 撑底，底部那一块连带分隔线整个消失。 */
+/* 分组标题（.rail-section）、.nav-action、.rail-spacer、.rail-dir
+   这四块2026-10-14 删掉了：两个分组标题合并、「添加图书/添加目录」搬去顶栏、
+   「引用式书库 · 不改动原文件」那句删掉。于是侧栏只剩一列入口。 */
 
 /* ---------- 主区 ---------- */
 
@@ -1131,6 +1130,151 @@ html[data-os='mac'] .titlebar {
 /* 危险项只染文字，不铺红底 —— 菜单里一片红会盖过「移除」这两个字本身 */
 .ctx-menu .ctx-danger {
   color: var(--danger);
+}
+
+/* 底部「菜单」按钮弹出的那张菜单：在通用 .ctx-menu 之上，给长菜单项留够宽度 */
+.app-menu {
+  min-width: 208px;
+}
+
+/* 底部「菜单」按钮弹出的那张菜单里，分组之间的一条细分隔线 */
+.menu-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border);
+}
+
+/* ---- 关于 / 检查更新 弹窗 ----
+   和右键菜单共用令牌与遮罩思路，但这是居中的模态框：点遮罩关、点框内不关。
+   不用 <dialog> 原生元素是因为无边框窗里它的置中与层级不好控，fixed 更稳。 */
+.dlg-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dlg {
+  width: min(440px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.32);
+}
+
+.dlg-title {
+  padding: 18px 20px 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px 18px;
+}
+
+.dlg-foot button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+.dlg-foot button:hover {
+  background: var(--seg-bg);
+}
+
+.dlg-foot .dlg-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.dlg-foot .dlg-primary:hover {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+
+.about-body {
+  padding: 16px 20px 4px;
+}
+
+.about-brand {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  margin-bottom: 14px;
+}
+
+.about-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.about-row span:last-child {
+  color: var(--fg);
+}
+
+.dlg-link {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.dlg-link:hover {
+  text-decoration: underline;
+}
+
+.update-body {
+  padding: 14px 20px 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.update-hint {
+  color: var(--fg-muted);
+  padding: 8px 0;
+}
+
+.update-error {
+  color: var(--danger);
+}
+
+.update-new {
+  color: var(--fg);
+  padding-bottom: 6px;
+}
+
+.update-name {
+  color: var(--fg-muted);
+  padding-bottom: 8px;
+}
+
+.update-notes {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+  background: var(--seg-bg);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 4px 0 0;
 }
 
 /* 删除的二次确认态。

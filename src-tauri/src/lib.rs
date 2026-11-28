@@ -13,6 +13,7 @@ mod search;
 mod sync;
 mod text;
 mod tts;
+mod update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -816,6 +817,41 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()
     db::set_setting(&conn, &key, &value).map_err(err)
 }
 
+/// 检查更新：问 Gitee releases 拿最新版本与安装包直链。
+/// 网络失败或仓库私有时返回 Err，前端降级成「打开 releases 页」。
+#[tauri::command(async)]
+async fn check_update() -> Res<Option<update::UpdateInfo>> {
+    // 版本从 Cargo.toml 的 env!("CARGO_PKG_VERSION") 取，和 tauri.conf.json 保持一致
+    update::check(env!("CARGO_PKG_VERSION")).await
+}
+
+/// 书库数据目录的绝对路径（设置页「数据目录」用）。
+#[tauri::command(async)]
+fn app_data_dir(app: tauri::AppHandle) -> Res<String> {
+    Ok(data_dir(&app).to_string_lossy().into_owned())
+}
+
+/// 在系统文件管理器里打开目录（「数据目录」菜单项）。
+/// 用资源管理器而不是只给路径：主人要的是「点一下就到那儿」。
+#[tauri::command(async)]
+fn reveal_path(path: String) -> Res<()> {
+    if path.is_empty() {
+        return Err("路径为空".to_string());
+    }
+    // 先 mut 再交给 quiet 加 CREATE_NO_WINDOW，最后 spawn
+    #[cfg(target_os = "windows")]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&path);
+    convert::quiet(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开文件管理器：{e}"))
+}
+
 // ---------------------------------------------------------------------------
 // 窗口与实例
 // ---------------------------------------------------------------------------
@@ -1512,6 +1548,9 @@ pub fn run() {
             delete_bookmark,
             get_settings,
             set_setting,
+            check_update,
+            app_data_dir,
+            reveal_path,
             startup_book,
             open_in_new_window,
             build_index,

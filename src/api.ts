@@ -196,6 +196,24 @@ export interface Lookup {
   entries: LookupEntry[]
 }
 
+/** 一次「检查更新」的结果（后端 update.rs 的 UpdateInfo）。 */
+export interface UpdateInfo {
+  /** 最新版本号（去掉 v 前缀），如 "0.2.0" */
+  version: string
+  /** release 标题 */
+  name: string
+  /** release 正文（Markdown） */
+  body: string
+  /** release 网页地址，永远有 —— 降级时给用户手动打开 */
+  pageUrl: string
+  /** 安装包直链（.msi/.exe/.dmg/…），没有资产时为 null */
+  assetUrl: string | null
+  /** 安装包文件名 */
+  assetName: string | null
+  /** 安装包字节数 */
+  assetSize: number | null
+}
+
 /** Calibre 探测结果，设置页用它说明「转换引擎到底有没有装好」。 */
 export interface ConverterStatus {
   available: boolean
@@ -423,6 +441,17 @@ export const api = {
    * 后端也只放行 http / https —— 见 `open_external` 的注释。
    */
   openExternal: (url: string) => invoke<void>('open_external', { url }),
+
+  // ---- 检查更新 / 系统 ----
+  /**
+   * 问 Gitee releases 有没有比当前版本更新的包。
+   * 网络失败或仓库私有时 reject —— 前端据此降级成「打开 releases 页」。
+   */
+  checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  /** 书库数据目录绝对路径（菜单「打开数据目录」用） */
+  appDataDir: () => invoke<string>('app_data_dir'),
+  /** 用系统文件管理器打开一个目录/文件 */
+  revealPath: (path: string) => invoke<void>('reveal_path', { path }),
 
   // ---- 朗读的声音 ----
   /**

@@ -305,7 +305,9 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  theme: 'light',
+  // 主人当前用的就是 sepia（羊皮纸），设为默认：新装/清空设置后落在这套主题上。
+  // 只改代码默认值，已存过 theme 的用户（含主人自己）不受影响。
+  theme: 'sepia',
   fontSize: 18,
   lineHeight: 1.8,
   // 默认 0 —— 字体排印师定好的间距，不给老用户惊喜
