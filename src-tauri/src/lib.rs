@@ -183,13 +183,29 @@ where
     Ok(summary)
 }
 
-#[tauri::command]
+// ---------- 书库 ----------
+
+// ⚠️ 命令的 `async` 不是随手加的（2026-11-28 统一了一遍）。
+//
+// Tauri 的规则：**不标 `async` 的同步命令跑在主线程**，也就是界面线程。
+// 这类命令里只要碰一次磁盘或 SQLite，界面就在那段时间里是冻的 —— 用户看到的
+// 不是"后台在忙"，而是"点了没反应 / 卡片卡着不出来 / 翻页顿一下"。
+//
+// 所以这里的约定是：**凡碰 IO 的命令一律 `#[tauri::command(async)]`**
+// （非 async fn 加这个标记 = 丢到线程池跑，Mutex 保证 DB 访问仍然串行）。
+// 真正需要前沿的 `async fn` 命令（tts_speak / comic_open / ai_chat）本来就没这个问题。
+//
+// 具体踩过的：lookup_word（划词查询卡住浮层）、get_cover（书库几百本封面
+// 同时读盘把主线程占满）、save_progress（翻页后写库）、read_book_bytes
+// （打开书要读整个文件）。别把新命令写成默认的同步版。
+
+#[tauri::command(async)]
 fn list_books(state: State<'_, AppState>) -> Res<Vec<Book>> {
     let conn = db_lock(&state)?;
     db::list_books(&conn).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_book(state: State<'_, AppState>, id: i64) -> Res<Book> {
     let conn = db_lock(&state)?;
     db::touch_book(&conn, id).map_err(err)?;
@@ -198,7 +214,7 @@ fn open_book(state: State<'_, AppState>, id: i64) -> Res<Book> {
         .ok_or_else(|| "书不存在".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_scan_dirs(state: State<'_, AppState>) -> Res<Vec<String>> {
     let conn = db_lock(&state)?;
     db::list_scan_dirs(&conn).map_err(err)
@@ -213,7 +229,7 @@ fn add_scan_dir(state: State<'_, AppState>, path: String) -> Res<ScanSummary> {
     ingest(&state, &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_scan_dir(state: State<'_, AppState>, path: String) -> Res<Vec<Book>> {
     let conn = db_lock(&state)?;
     db::remove_scan_dir(&conn, &path).map_err(err)?;
@@ -243,7 +259,7 @@ fn rescan_all(state: State<'_, AppState>) -> Res<ScanSummary> {
 ///
 /// 去重按**路径**，与扫描完全一致：同一个文件先单本添加、后又被目录扫到，
 /// 只会更新那一条，不会变成两本。
-#[tauri::command]
+#[tauri::command(async)]
 fn add_book_files(state: State<'_, AppState>, paths: Vec<String>) -> Res<ScanSummary> {
     let mut files = Vec::new();
     let mut rejected = 0;
@@ -279,7 +295,7 @@ fn add_book_files(state: State<'_, AppState>, paths: Vec<String>) -> Res<ScanSum
 ///
 /// 为什么不在前端直接 `window.open`：WebView2 里的新窗口归壳管，
 /// 默认既不开系统浏览器、也不开新窗口，只会什么都没发生。
-#[tauri::command]
+#[tauri::command(async)]
 fn open_external(url: String) -> Res<()> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("只允许打开 http / https 链接".to_string());
@@ -337,7 +353,7 @@ fn purge_one(state: &AppState, conn: &Connection, id: i64) -> Res<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_book(state: State<'_, AppState>, id: i64) -> Res<Vec<Book>> {
     let conn = db_lock(&state)?;
     purge_one(&state, &conn, id)?;
@@ -409,12 +425,12 @@ fn payload(state: &AppState, id: i64) -> Res<Vec<u8>> {
     std::fs::read(&target).map_err(|e| format!("读取文件失败：{e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_book_bytes(state: State<'_, AppState>, id: i64) -> Res<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(payload(&state, id)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_book_text(state: State<'_, AppState>, id: i64) -> Res<String> {
     let (path, format, _) = source_of(&state, id)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
@@ -431,7 +447,7 @@ fn read_book_text(state: State<'_, AppState>, id: i64) -> Res<String> {
 
 /// 无封面时返回空字节流。`Option<Response>` 不满足 Tauri 的 IPC trait 约束，
 /// 所以"没有"用零长度表示。
-#[tauri::command]
+#[tauri::command(async)]
 fn get_cover(state: State<'_, AppState>, id: i64) -> Res<tauri::ipc::Response> {
     let name = {
         let conn = db_lock(&state)?;
@@ -510,7 +526,7 @@ struct ConverterStatus {
     download: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn converter_status() -> ConverterStatus {
     let found = convert::find();
     ConverterStatus {
@@ -522,7 +538,7 @@ fn converter_status() -> ConverterStatus {
 }
 
 /// 清空转换缓存。纯缓存，删掉只会让下次打开重转一遍。
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_converter_cache(state: State<'_, AppState>) -> Res<usize> {
     let mut removed = 0;
     if let Ok(entries) = std::fs::read_dir(&state.converted) {
@@ -535,7 +551,7 @@ fn clear_converter_cache(state: State<'_, AppState>) -> Res<usize> {
     Ok(removed)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_progress(
     state: State<'_, AppState>,
     id: i64,
@@ -635,7 +651,7 @@ fn build_index(state: State<'_, AppState>, force: bool) -> Res<IndexReport> {
     Ok(report)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn index_status(state: State<'_, AppState>) -> Res<IndexStatus> {
     let conn = db_lock(&state)?;
     let (books, indexed, chars) = db::index_stats(&conn).map_err(err)?;
@@ -647,7 +663,7 @@ fn index_status(state: State<'_, AppState>) -> Res<IndexStatus> {
 }
 
 /// 清空索引。纯产物：删掉只是下次要重建，书和阅读进度都不动。
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_index(state: State<'_, AppState>) -> Res<usize> {
     let conn = db_lock(&state)?;
     db::clear_book_text(&conn).map_err(err)
@@ -657,7 +673,7 @@ fn clear_index(state: State<'_, AppState>) -> Res<usize> {
 ///
 /// 查询串在这里才拼成 FTS5 的 MATCH 表达式（见 search::to_match）——
 /// 拼装规则属于后端知识，不该泄漏到前端去。
-#[tauri::command]
+#[tauri::command(async)]
 fn search_library(
     state: State<'_, AppState>,
     query: String,
@@ -676,7 +692,7 @@ fn search_library(
     Ok(hits)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_bookmarks(state: State<'_, AppState>, id: i64) -> Res<Vec<Bookmark>> {
     let conn = db_lock(&state)?;
     db::list_bookmarks(&conn, id).map_err(err)
@@ -692,7 +708,7 @@ fn dict_lock(state: &AppState) -> Res<MutexGuard<'_, Connection>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn dict_status(state: State<'_, AppState>) -> Res<dict::DictStatus> {
     let conn = dict_lock(&state)?;
     dict::status(&conn).map_err(err)
@@ -708,14 +724,20 @@ fn import_dict(state: State<'_, AppState>, path: String) -> Res<dict::DictReport
     dict::import(&mut conn, Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_dict(state: State<'_, AppState>, book: String) -> Res<usize> {
     let conn = dict_lock(&state)?;
     dict::remove(&conn, &book).map_err(err)
 }
 
 /// 查词。查不到返回 null（不是错误）——「这个词词典里没有」是正常结果。
-#[tauri::command]
+///
+/// 为什么标 `async`（2026-11-28）：不标的话它跑在**主线程**上，而划词是
+/// 「手一松就要出卡片」的动作 —— 词典库几十 MB、一次前缀匹配要回表读几千条
+/// body，主线程被占住的几十到几百毫秒里界面是僵的，卡片就"卡着出不来"。
+/// 冷缓存时更明显，这正是用户报的「有时、尤其第一次选词会卡」。
+/// 前端在等待期间显示「查询中…」，所以异步不会缺反馈。
+#[tauri::command(async)]
 fn lookup_word(state: State<'_, AppState>, word: String) -> Res<Option<dict::Lookup>> {
     let conn = dict_lock(&state)?;
     dict::lookup(&conn, &word).map_err(err)
@@ -734,7 +756,7 @@ struct DictFile {
 /// 有这一层是因为「让用户自己去文件管理器里翻出一个 tsv」是个很差的体验：
 /// 词典文件是应用自己的一次性数据，放在应用的数据目录里、直接列出来点一下就能用，
 /// 才是它该有的样子。
-#[tauri::command]
+#[tauri::command(async)]
 fn list_dict_files(state: State<'_, AppState>) -> Res<Vec<DictFile>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(&state.dict_dir) {
@@ -761,7 +783,7 @@ fn list_dict_files(state: State<'_, AppState>) -> Res<Vec<DictFile>> {
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn add_bookmark(
     state: State<'_, AppState>,
     id: i64,
@@ -773,7 +795,7 @@ fn add_bookmark(
     db::add_bookmark(&conn, id, &locator, label.as_deref(), percent).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Res<()> {
     let conn = db_lock(&state)?;
     // 先挂牌再删：删完那行就没了，uid 再也推不出来（见 sync::note_bookmark_deleted）
@@ -781,13 +803,13 @@ fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Res<()> {
     db::delete_bookmark(&conn, bookmark_id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings(state: State<'_, AppState>) -> Res<HashMap<String, String>> {
     let conn = db_lock(&state)?;
     Ok(db::list_settings(&conn).map_err(err)?.into_iter().collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()> {
     let conn = db_lock(&state)?;
     db::set_setting(&conn, &key, &value).map_err(err)
@@ -812,20 +834,20 @@ fn clean_tag_name(name: &str) -> Res<String> {
     Ok(trimmed.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_tags(state: State<'_, AppState>) -> Res<Vec<db::Tag>> {
     let conn = db_lock(&state)?;
     db::list_tags(&conn).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_tag(state: State<'_, AppState>, name: String) -> Res<db::Tag> {
     let name = clean_tag_name(&name)?;
     let conn = db_lock(&state)?;
     db::create_tag(&conn, &name).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_tag(state: State<'_, AppState>, id: i64, name: String) -> Res<Vec<db::Tag>> {
     let name = clean_tag_name(&name)?;
     let conn = db_lock(&state)?;
@@ -836,7 +858,7 @@ fn rename_tag(state: State<'_, AppState>, id: i64, name: String) -> Res<Vec<db::
     db::list_tags(&conn).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_tag(state: State<'_, AppState>, id: i64) -> Res<Vec<db::Tag>> {
     let conn = db_lock(&state)?;
     // 先挂牌：标签行一删，book_tags 跟着级联没了，那时再想知道
@@ -847,7 +869,7 @@ fn delete_tag(state: State<'_, AppState>, id: i64) -> Res<Vec<db::Tag>> {
 }
 
 /// 设置一本书的标签。传进来的名字就是这本书**最终**的标签集合。
-#[tauri::command]
+#[tauri::command(async)]
 fn set_book_tags(state: State<'_, AppState>, book_id: i64, tags: Vec<String>) -> Res<Vec<db::Tag>> {
     let mut cleaned = Vec::with_capacity(tags.len());
     for raw in &tags {
@@ -866,7 +888,7 @@ fn set_book_tags(state: State<'_, AppState>, book_id: i64, tags: Vec<String>) ->
 
 /// 记一次阅读。时长是**前端**算出来的有效时长（用户真在翻页/动鼠标的那段），
 /// 后端只负责存 —— 它看不到用户有没有在动，裁不了空闲。
-#[tauri::command]
+#[tauri::command(async)]
 fn add_reading_session(
     state: State<'_, AppState>,
     book_id: i64,
@@ -884,7 +906,7 @@ fn add_reading_session(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reading_stats(state: State<'_, AppState>, days: Option<i64>) -> Res<db::ReadingStats> {
     let conn = db_lock(&state)?;
     db::reading_stats(&conn, days.unwrap_or(14)).map_err(err)
@@ -894,13 +916,13 @@ fn reading_stats(state: State<'_, AppState>, days: Option<i64>) -> Res<db::Readi
 // 批注（高亮 + 笔记）
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_annotations(state: State<'_, AppState>, book_id: Option<i64>) -> Res<Vec<db::Annotation>> {
     let conn = db_lock(&state)?;
     db::list_annotations(&conn, book_id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn annotation_counts(state: State<'_, AppState>) -> Res<db::AnnotationCounts> {
     let conn = db_lock(&state)?;
     db::annotation_counts(&conn).map_err(err)
@@ -923,7 +945,7 @@ struct NewAnnotationArgs {
     percent: f64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn add_annotation(state: State<'_, AppState>, item: NewAnnotationArgs) -> Res<db::Annotation> {
     if item.locator.trim().is_empty() {
         return Err("这条批注没有定位信息，存不了".into());
@@ -956,7 +978,7 @@ fn add_annotation(state: State<'_, AppState>, item: NewAnnotationArgs) -> Res<db
         .ok_or_else(|| "批注写入后读不回来".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_annotation_note(state: State<'_, AppState>, id: i64, note: Option<String>) -> Res<()> {
     // 空字符串等于「没写」—— 统一成 NULL，免得列表里冒出一条空白笔记
     let note = note.filter(|n| !n.trim().is_empty());
@@ -964,13 +986,13 @@ fn set_annotation_note(state: State<'_, AppState>, id: i64, note: Option<String>
     db::set_annotation_note(&conn, id, note.as_deref()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_annotation_color(state: State<'_, AppState>, id: i64, color: Option<String>) -> Res<()> {
     let conn = db_lock(&state)?;
     db::set_annotation_color(&conn, id, color.as_deref()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_annotation(state: State<'_, AppState>, id: i64) -> Res<()> {
     let conn = db_lock(&state)?;
     // 先挂牌再删：删完那行就没了，uid 再也推不出来（见 sync::note_annotation_deleted）
@@ -984,7 +1006,7 @@ fn delete_annotation(state: State<'_, AppState>, id: i64) -> Res<()> {
 /// 导出到哪儿是用户的权利，写死一个「导出目录」反而要人自己去翻它。
 /// 返回写进去的字节数，前端拿它显示大小；失败时把操作系统的原话抛回去，
 /// 比笼统的「导出失败」有用得多（十有八九是目录不存在或没有写权限）。
-#[tauri::command]
+#[tauri::command(async)]
 fn write_text_file(path: String, contents: String) -> Res<u64> {
     let path = Path::new(&path);
     if let Some(dir) = path.parent() {
@@ -1006,7 +1028,7 @@ fn write_text_file(path: String, contents: String) -> Res<u64> {
 /// 返回空数组和返回 Err 是**两件不同的事**，界面得分开说：
 /// 空数组 = 这台机器真的没装语音（可以去系统设置装）；
 /// Err    = 连系统语音库都问不到（多半是引擎本身的问题）。
-#[tauri::command]
+#[tauri::command(async)]
 fn tts_voices() -> Result<Vec<tts::Voice>, String> {
     tts::list_voices()
 }
@@ -1053,7 +1075,7 @@ async fn comic_open(app: tauri::AppHandle, path: String) -> Res<comic::ComicInfo
 ///
 /// 和朗读那条一样走**裸二进制**（`ipc::Response`）：一页几百 KB 到几 MB，
 /// 走 JSON 会变成一串数字的数组，光序列化就够界面卡一下。
-#[tauri::command]
+#[tauri::command(async)]
 fn comic_page(state: State<'_, AppState>, dir: String, name: String) -> Res<tauri::ipc::Response> {
     let bytes = comic::page_bytes(&dir, &name, &state.comic)?;
     Ok(tauri::ipc::Response::new(bytes))
@@ -1063,7 +1085,7 @@ fn comic_page(state: State<'_, AppState>, dir: String, name: String) -> Res<taur
 ///
 /// 一本漫画解出来是几十上百 MB，看完不清的话，看十几本就能把磁盘吃掉几个 G。
 /// 删的都是产物 —— 下次再打开这本书，多等几秒重新解一遍就是了。
-#[tauri::command]
+#[tauri::command(async)]
 fn comic_close(state: State<'_, AppState>, dir: String) -> Res<()> {
     comic::drop_cache(&dir, &state.comic)
 }
@@ -1143,14 +1165,14 @@ fn sync_fingerprint(state: State<'_, AppState>) -> Res<FingerprintReport> {
 /// 「不写」指的是**不往同步目录里写任何东西** —— 设置页一打开就跑它，
 /// 那时候用户只是在看，不该让他的网盘里凭空多出一个文件。
 /// （库内部该做的补写照做，比如给老记录补 uid，那是幂等的本地记账。）
-#[tauri::command]
+#[tauri::command(async)]
 fn sync_status(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
     let conn = db_lock(&state)?;
     sync::status(&conn, Path::new(&dir))
 }
 
 /// 走一遍同步：读所有设备的状态 → 合并 → 回写本机 → 写回自己那份。
-#[tauri::command]
+#[tauri::command(async)]
 fn sync_run(state: State<'_, AppState>, dir: String) -> Res<sync::SyncReport> {
     let conn = db_lock(&state)?;
     sync::run(&conn, Path::new(&dir))

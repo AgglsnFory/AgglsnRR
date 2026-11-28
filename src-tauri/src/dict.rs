@@ -240,7 +240,18 @@ fn exact(conn: &Connection, word: &str, approximated: bool) -> rusqlite::Result<
 /// 前缀匹配，同样一部词典一条。
 ///
 /// LIKE 'x%' 在 BINARY 排序的索引列上能用索引（SQLite 的 LIKE 优化），
-/// 所以这一步不比精确查慢多少。
+/// 所以这一步不比精确查慢多少 —— **前提是别在 SQL 里对它排序**。
+///
+/// ⚠️ 原先写的是 `ORDER BY LENGTH(word), LENGTH(body) DESC` 然后循环里取够 6 条
+/// 就 break。看着「只取 6 条」，实际是**假象**：SQLite 必须把命中的行**全部**取出来
+/// 算 length 排完序，才吐得出第一行。划一个常见前缀（「学习」「一」开头）能命中几千条，
+/// 每条都要回表读整段 body —— 几十到几百毫秒，冷缓存更久。这段跑在主线程上，
+/// 用户看到的就是「选完词卡片卡着不出来」（2026-11-28 报的就是这个）。
+///
+/// 现在改成两步：SQL 只按**索引顺序**取前 N 条候选（`ORDER BY word` 免费，
+/// 因为 idx_dict_word 本身就是这个序），再在内存里按「词短优先、同长取解释长的」
+/// 排一遍。前缀匹配集合里短词必然是长词的前缀、字典序上一定排在前，
+/// 所以先截 N 条不会把该有的短词截掉。
 fn prefix(conn: &Connection, word: &str) -> rusqlite::Result<Vec<LookupEntry>> {
     // 太短的词不前缀匹配：英文「a」「ab」会命中几万条，挑出来的多半不是用户要的。
     // 汉字不同 —— 两个汉字就已经是一个完整的词（「学习」），英文两个字母远不是。
@@ -249,25 +260,54 @@ fn prefix(conn: &Connection, word: &str) -> rusqlite::Result<Vec<LookupEntry>> {
     if len < 2 || (len < 3 && !all_cjk) {
         return Ok(Vec::new());
     }
+    // 候选上限。要的只是「每部词典一条」，120 条足够覆盖几部词典的头部，
+    // 又把回表读 body 的行数钉死在一个常数上。
+    const CANDIDATES: i64 = 120;
+
+    let pattern = format!("{}%", escape_like(word));
     let mut stmt = conn.prepare(
-        "SELECT raw, body, book FROM dict WHERE word LIKE ?1 || '%' \
-         ORDER BY LENGTH(word), LENGTH(body) DESC",
+        "SELECT raw, body, book, LENGTH(word) FROM dict \
+         WHERE word LIKE ?1 ESCAPE '\\' ORDER BY word LIMIT ?2",
     )?;
-    let rows = stmt.query_map(params![word], |r| row_to_entry(r, true))?;
+    let mut rows = stmt.query(params![pattern, CANDIDATES])?;
+    let mut cand: Vec<(i64, usize, LookupEntry)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let word_len: i64 = row.get(3)?;
+        // row_to_entry 读的是第 0/1/2 列（raw / body / book），LENGTH 放在最后不打扰它
+        let (_, entry) = row_to_entry(row, true)?;
+        let body_len = entry.body.chars().count();
+        cand.push((word_len, body_len, entry));
+    }
+
+    cand.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for row in rows {
+    for (_, _, entry) in cand {
         // 前缀召回可能很宽（「学习」能召回「学习机」「学习者」…），
         // 每部词典只留最靠前的一条，免得卡片被灌满
         if out.len() >= 6 {
             break;
         }
-        let (book, entry) = row?;
-        if seen.insert(book) {
+        if seen.insert(entry.book.clone()) {
             out.push(entry);
         }
     }
     Ok(out)
+}
+
+/// 把 LIKE 的通配符转义掉。
+///
+/// 划出来的词带 `%` 或 `_` 的概率不高，但真带上时原来那句 `?1 || '%'`
+/// 会把它当通配符 —— 「5%」变成「以 5 开头的任意词」。顺手在这一层堵掉。
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for c in s.chars() {
+        if c == '%' || c == '_' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// 常见词尾 → 词干候选。顺序有讲究：先试最可能的。
