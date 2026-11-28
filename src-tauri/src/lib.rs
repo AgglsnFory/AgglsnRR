@@ -5,6 +5,7 @@ mod cover;
 mod db;
 mod dict;
 mod extract;
+mod instance;
 mod markup;
 mod mobi;
 mod scanner;
@@ -816,6 +817,37 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()
 }
 
 // ---------------------------------------------------------------------------
+// 窗口与实例
+// ---------------------------------------------------------------------------
+
+/// 本次启动要直接打开哪本书。
+///
+/// 只有「在新窗口打开」拉起的那份进程才带 `--book <id>`；用户双击图标正常启动时
+/// 是 `None`，前端照常停在书库。
+#[tauri::command(async)]
+fn startup_book() -> Option<i64> {
+    instance::book_arg()
+}
+
+/// 再启动一份本程序的进程，并让它直接打开这本书。
+///
+/// 为什么是**新进程**而不是 Tauri 的多窗口：多窗口虽然共享同一个进程，但每个窗口
+/// 是一棵独立的 React 树 —— 书库、进度、批注又都在同一个 SQLite 里，两个窗口同时
+/// 写同一行时该信谁，这套单窗口状态机没有答案。直接起进程，读写路径与单开时一字
+/// 不差（WAL + busy_timeout 兜住并发），出了问题也只影响一边。
+#[tauri::command(async)]
+fn open_in_new_window(book_id: Option<i64>) -> Res<()> {
+    let exe = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+    let mut cmd = std::process::Command::new(exe);
+    if let Some(id) = book_id {
+        cmd.arg("--book").arg(id.to_string());
+    }
+    cmd.spawn()
+        .map_err(|e| format!("没法启动新的窗口：{e}"))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // 标签
 // ---------------------------------------------------------------------------
 
@@ -1420,6 +1452,18 @@ pub fn run() {
                 .map_err(|e| format!("词典库打不开：{}（{e}）", dir.join("dict.db").display()))?;
             let dict_dir = dir.join("dict");
             std::fs::create_dir_all(&dict_dir)?;
+
+            // 「同时开几个界面」的开关。默认**允许**多开 —— 与这个开关存在之前的
+            // 行为一致，不给老用户惊喜。
+            //
+            // 在 `conn` 交给 AppState 之前读：这一步必须在窗口显示之前完成，否则
+            // 第二个进程会先闪一下白窗再退出（窗口在配置里已改成 visible:false）。
+            let multi_instance = db::list_settings(&conn)
+                .ok()
+                .and_then(|all| all.into_iter().find(|(k, _)| k == "multiInstance"))
+                .map(|(_, v)| v != "false")
+                .unwrap_or(true);
+
             app.manage(AppState {
                 db: Mutex::new(conn),
                 covers,
@@ -1428,6 +1472,20 @@ pub fn run() {
                 dict: Mutex::new(dict_conn),
                 dict_dir,
             });
+
+            // 关掉多开之后，第二次启动不该「点了没反应」：把已经开着的那份拎到前台，
+            // 自己退出。找不到那份窗口（它正好在关）就照常启动 —— 宁可多开一个，
+            // 也别让用户对着一个不出现的程序发愣。
+            if !multi_instance && !instance::claim_single() && instance::focus_existing() {
+                std::process::exit(0);
+            }
+
+            // 窗口在配置里是 visible:false，走到这里才显出来。
+            // 为的是上面那条退出路径完全不闪窗：否则「关掉多开」时每次误启动
+            // 都会先画一帧白窗口再消失，看着像崩溃。
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1454,6 +1512,8 @@ pub fn run() {
             delete_bookmark,
             get_settings,
             set_setting,
+            startup_book,
+            open_in_new_window,
             build_index,
             index_status,
             clear_index,

@@ -31,6 +31,9 @@ CREATE INDEX IF NOT EXISTS idx_dict_book ON dict(book);
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    // 多开时词典库同样是共享的：另一个窗口可能正在导入词典（写大事务），
+    // 这边正好点开一个词。撞上写锁就等一等，别当场报 database is locked
+    conn.execute_batch("PRAGMA busy_timeout=5000;")?;
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
 }

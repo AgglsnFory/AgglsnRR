@@ -267,7 +267,13 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         let _ = std::fs::create_dir_all(dir);
     }
     let conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+    // `busy_timeout` 是「允许多开」的前提：两个实例同时写书库时（一个存进度、
+    // 一个改标签），后到的那个会撞上 SQLITE_BUSY。没有这个等待，它就当场报
+    // "database is locked" —— 用户看到的是「保存失败」，而其实只差几毫秒。
+    // 5 秒足够任何一次正常写入落地；再久就是真卡住了，那时报错才有意义。
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
+    )?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;

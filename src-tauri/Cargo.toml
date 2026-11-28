@@ -55,6 +55,12 @@ windows = { version = "0.61", features = [
     "Media_SpeechSynthesis",   # SpeechSynthesizer / VoiceInformation
     "Storage_Streams",         # DataReader —— 把合成结果读成字节
     "Win32_System_WinRT",      # RoInitialize —— 不初始化拿到的就是 CO_E_NOTINITIALIZED
+    # 单实例开关（见 instance.rs）：命名互斥体判定「是不是已经有一份在跑」，
+    # 再用 FindWindow + SetForegroundWindow 把已经开着的那份拎到前台
+    "Win32_Foundation",            # HANDLE / GetLastError / ERROR_ALREADY_EXISTS
+    "Win32_Security",              # CreateMutexW 的参数是 SECURITY_ATTRIBUTES
+    "Win32_System_Threading",      # CreateMutexW
+    "Win32_UI_WindowsAndMessaging",# FindWindowW / ShowWindow / SetForegroundWindow
 ] }
 
 [profile.release]
