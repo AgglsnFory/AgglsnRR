@@ -1076,6 +1076,63 @@ html[data-os='mac'] .titlebar {
   background: rgba(20, 20, 22, 0.85);
 }
 
+/* 「在新窗口打开」在多开被关掉时置灰。
+   disabled 的按钮不响应 hover，但**图标要还能看清** —— 0.45 在白底封面上
+   仍看得出来是个窗口图标，只是明说了「现在点不动」。 */
+.card-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.card-tool:disabled:hover {
+  background: rgba(20, 20, 22, 0.55);
+}
+
+/* 书卡右键菜单。
+   遮罩压在菜单下面、其它一切上面：点任何空白处都等于「关掉菜单」，
+   不必去猜用户接下来点的是背景还是滚动条。 */
+.ctx-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.ctx-menu {
+  position: fixed;
+  z-index: 61;
+  min-width: 180px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ctx-menu button {
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg);
+}
+
+.ctx-menu button:hover:not(:disabled) {
+  background: var(--seg-bg);
+}
+
+.ctx-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 危险项只染文字，不铺红底 —— 菜单里一片红会盖过「移除」这两个字本身 */
+.ctx-menu .ctx-danger {
+  color: var(--danger);
+}
+
 /* 删除的二次确认态。
    这个 × 只有 22px，旁边就是「标签」，而点下去会连带删掉这本书的
    笔记 / 高亮 / 书签 / 进度（库里是 ON DELETE CASCADE）—— 所以点第一下

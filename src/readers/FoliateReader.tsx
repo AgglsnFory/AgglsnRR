@@ -4,6 +4,7 @@ import { api, needsConvert } from '../api'
 import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
 import { searchBookText } from './foliateSearch'
+import { markHeadings } from './markHeadings'
 import type {
   ChapterRef,
   PagePos,
@@ -297,6 +298,13 @@ export default function FoliateReader({
   const hookedDocs = useRef(new WeakSet<Document>())
   /** 已经挂过划词监听的书页 document */
   const hookedSel = useRef(new WeakSet<Document>())
+  /**
+   * 全书目录项的文字，给「章标题兜底」按文字定位标题元素用（见 markHeadings）。
+   * 每本书 open 后填一次；书页是逐章 load 的，那时才拿这些文字去章里找。
+   */
+  const headingLabels = useRef<string[]>([])
+  /** 已经打过标题标记的书页 document，避免重复 load 时反复遍历 */
+  const markedDocs = useRef(new WeakSet<Document>())
   /** 每章渲染出来后真实的有效屏数（renderer.pages - 2），按 foliate 的 `detail.index` 索引。
       翻页时按章真实累加，跨章页码才连续 —— 否则用「当前章密度外推前面每一章」
       会在章界跳变。见 `pagePos`。 */
@@ -515,6 +523,16 @@ export default function FoliateReader({
     })
   }, [])
 
+  /**
+   * 给这一章打「标题」标记。foliate 每翻一章就换一份 document，
+   * 靠 load 事件续打；WeakSet 去重，同一章反复 load 不会反复遍历。
+   */
+  const hookHeadings = useCallback((doc: Document | null | undefined) => {
+    if (!doc || markedDocs.current.has(doc)) return
+    markedDocs.current.add(doc)
+    if (headingLabels.current.length) markHeadings(doc, headingLabels.current)
+  }, [])
+
   /** 把主题与排版参数注进书页。foliate 唯一的口子是 renderer.setStyles()。 */
   const applyTypography = useCallback(() => {
     applyFoliateLayout(viewRef.current?.renderer, prefsRef.current, frameRef.current)
@@ -685,14 +703,21 @@ export default function FoliateReader({
         await view.init(initial.current ? { lastLocation: initial.current } : {})
         if (cancelled) return
 
-        // 键盘转发 + 划词监听：先补挂当前这一页，再跟着后续每次章节加载续挂
+        // 目录文字先存好：每章 load 时拿它去章里定位标题元素。
+        // 展平时用每项目身的 label（最内层文字）—— 正文里标题的 textContent
+        // 就是这个，册名/卷名那种父级另算一条，各自都能命中各自的标题。
+        headingLabels.current = flattenToc(view.book?.toc).map((t) => t.label)
+
+        // 键盘转发 + 划词监听 + 标题标记：先补挂当前这一页，再跟着后续每次章节加载续挂
         view.renderer?.addEventListener('load', (e: any) => {
           hookKeys(e.detail?.doc)
           hookSelection(e.detail?.doc)
+          hookHeadings(e.detail?.doc)
         })
         for (const c of view.renderer?.getContents?.() ?? []) {
           hookKeys(c.doc)
           hookSelection(c.doc)
+          hookHeadings(c.doc)
         }
 
         applyTypography()

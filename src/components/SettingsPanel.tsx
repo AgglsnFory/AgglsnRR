@@ -701,6 +701,28 @@ export default function SettingsPanel({
         )}
       </div>
       <div className="group">
+        <div className="group-head">窗口与多开</div>
+        <p className="group-desc">
+          书架上右键一本书（或点书卡上的「新窗口」图标）选「在新窗口打开」，会再启动
+          一份本程序并直接翻到那本书 —— 两本对着读时，这是唯一能同时看见两边的做法。
+          两个窗口用的是<b>同一个书库</b>：标签、笔记、书签都共享，阅读进度各记各的
+          （同一本书在两边读，后保存的那次会覆盖先前的位置）。
+        </p>
+        <button
+          className="switch"
+          data-on={prefs.multiInstance}
+          onClick={() => update({ multiInstance: !prefs.multiInstance })}
+        >
+          <span className="switch-dot" aria-hidden />
+          允许同时开多个窗口
+          <em>{prefs.multiInstance ? '可多开' : '只留一个界面'}</em>
+        </button>
+        <p className="group-desc">
+          关掉之后：「新窗口」入口会变灰；再启动一次本程序也不会多出第二个窗口，
+          而是把已经开着的那份切到前台。
+        </p>
+      </div>
+      <div className="group">
         <div className="group-head">主题与排版</div>
         <p className="group-desc">
           这里的设置与阅读时的「排版」抽屉是同一份，改完立刻全局生效并持久化。

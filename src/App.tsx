@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { Book, Tag } from './api'
 import { INDEXED_EXTENSIONS, api, isReadable } from './api'
@@ -265,6 +265,62 @@ export default function App() {
     void openBook(book, locator)
   }
 
+  /**
+   * 「在新窗口打开」：再启动一份本程序，让它直接翻到这本书。
+   *
+   * 新窗口是**另一个进程**，不是同一个进程里的第二个 WebviewWindow ——
+   * 理由见后端 `open_in_new_window` 的注释：两个窗口同时写同一个 SQLite 时，
+   * 单窗口状态机没有答案，分成两个进程反而各走各的老路，不会互相踩。
+   */
+  const openInNewWindow = async (book: Book) => {
+    if (!prefs.multiInstance) {
+      notify('设置里关掉了「允许多开」，打开之后才能开新窗口')
+      return
+    }
+    if (!isReadable(book.format)) {
+      notify(`${book.format.toUpperCase()} 还没接入阅读引擎，新窗口里也打不开`)
+      return
+    }
+    try {
+      await api.openInNewWindow(book.id)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
+   * 本进程是被「在新窗口打开」拉起来的吗？是就直接翻到那本书。
+   *
+   * `done` 用 ref 而不是 state：书库每次刷新（读完一本书回来、同步完）都会
+   * 换一次 `books` 的身份，用 state 记的话第二轮又会把人拽回阅读页。
+   */
+  const bootedToBook = useRef(false)
+  useEffect(() => {
+    if (bootedToBook.current || books.length === 0) return
+    bootedToBook.current = true
+    void (async () => {
+      const id = await api.startupBook().catch(() => null)
+      if (id == null) return
+      const book = books.find((b) => b.id === id)
+      if (!book) {
+        notify('那个窗口要打开的书已经不在书库里了')
+        return
+      }
+      if (!isReadable(book.format)) {
+        notify(`${book.format.toUpperCase()} 还没接入阅读引擎，暂时打不开`)
+        return
+      }
+      try {
+        setReading(await api.openBook(book.id))
+      } catch (e) {
+        notify(e instanceof Error ? e.message : String(e))
+      }
+    })()
+    // openBook / notify 每次渲染都是新的身份，进来的这一趟只跑一次，
+    // 把它们列进依赖只会让 effect 反复触发 —— 真正的门闩是上面那个 ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [books])
+
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     // 标签筛选**只在「书库」页生效**：它只在那一页有入口，
@@ -467,6 +523,8 @@ export default function App() {
                     onOpen={openBook}
                     onRemove={removeBook}
                     onEditTags={setEditingTags}
+                    onOpenNewWindow={openInNewWindow}
+                    multiInstance={prefs.multiInstance}
                   />
                 )}
               </div>

@@ -80,6 +80,17 @@ function normWeight(raw: unknown): FontWeight {
   if (n >= 450) return 500
   return 400
 }
+
+/**
+ * 回读章标题留白，钳到 [0, 24] em。
+ * 非法值（NaN / 负数）会让 margin 变成 auto 或负值，把整段顶没；上限 24em
+ * 是给滑块一个兜底 —— 手写进设置表的值再大也按 24 算，不会空出大半页。
+ */
+function normGap(raw: unknown, fallback: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(24, Math.max(0, n))
+}
 export type ReaderMode = 'paginated' | 'scrolled'
 
 /**
@@ -131,6 +142,16 @@ export interface Prefs {
   fontWeight: FontWeight
   align: 'justify' | 'left'
   indent: number
+  /**
+   * 章标题**上方**留白（em，相对正文字号）。默认 4em。
+   *
+   * 与 `headingGapBottom` 配套，让用户自己定「换章处空多少」。用 em 而非 px：
+   * 调大字号时留白同比放大，观感不跑。只作用于被 markHeadings 标记的章标题，
+   * 且属于「我的格式」那套参数 —— 切到「书的格式」时整套撤销。
+   */
+  headingGapTop: number
+  /** 章标题**下方**留白（em）。默认 2em（上:下 = 2:1）。 */
+  headingGapBottom: number
   readerMode: ReaderMode
   /**
    * 分页模式下翻页是否播放滑动动画。默认开。
@@ -270,6 +291,17 @@ export interface Prefs {
    * 不受这里影响 —— 否则那一页会变成「排序随便改改就少了几本」的迷惑现场。
    */
   librarySort: LibrarySort
+  /**
+   * **允许同时开多个界面**（多个进程，各看一本书）。
+   *
+   * 默认 `true` —— 加这个开关之前本来就能多开，默认关掉等于悄悄改了老行为。
+   *
+   * 它管两件事：书架上「在新窗口打开」能不能用；以及关掉之后再启动一份时，
+   * 是把已经开着的那份拎到前台（关），还是另起一个窗口（开）。
+   * 两个进程共用一个书库（WAL + busy_timeout 兜住并发写），阅读进度各记各的 ——
+   * 同一本书在两个窗口里读，后保存的那个会覆盖先前的，这一点没有更好的解法。
+   */
+  multiInstance: boolean
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -287,6 +319,9 @@ export const DEFAULT_PREFS: Prefs = {
   fontWeight: 400,
   align: 'justify',
   indent: 2,
+  // 章标题上下留白：默认与加滑块之前写死的 4em / 2em 一致，不给老用户惊喜
+  headingGapTop: 4,
+  headingGapBottom: 2,
   readerMode: 'paginated',
   pageAnim: true,
   // 起手比原先快一点、收尾比原先慢一点（原先写死那条等效于 32 / 37）
@@ -326,6 +361,9 @@ export const DEFAULT_PREFS: Prefs = {
   syncDir: '',
   // 与后端 list_books 的 ORDER BY 同序 —— 加这个下拉之前书架就是这么排的
   librarySort: 'recent',
+  // 之前本来就能多开（Tauri 不装 single-instance 插件就是多实例），
+  // 默认保持原样；要「只留一个界面」得由用户自己关
+  multiInstance: true,
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {
@@ -469,6 +507,9 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
           inkColor: normHex(String(merged.inkColor), DEFAULT_PREFS.inkColor),
           // 字重同理：旧版三档残留的 600 要并进「加粗」，否则控件全不高亮
           fontWeight: normWeight(merged.fontWeight),
+          // 留白来自外部存储，钳到滑块范围内 —— 畸形值会让标题 margin 失效
+          headingGapTop: normGap(merged.headingGapTop, DEFAULT_PREFS.headingGapTop),
+          headingGapBottom: normGap(merged.headingGapBottom, DEFAULT_PREFS.headingGapBottom),
           // 排序值来自外部存储，认不出来就回默认档 —— 让 sort 拿到 undefined
           // 会把书架次序变成随机的（比较器返回 undefined，sort 当 0 处理）
           librarySort: normalizeLibrarySort(merged.librarySort),

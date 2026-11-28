@@ -547,6 +547,25 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
         suffix=" 字"
         onChange={(v) => update({ indent: v })}
       />
+      <Slider
+        label="标题上方留白"
+        value={prefs.headingGapTop}
+        min={0}
+        max={12}
+        step={0.5}
+        suffix=" em"
+        note="章标题与上文的距离；只影响章标题，「书的格式」下不生效"
+        onChange={(v) => update({ headingGapTop: v })}
+      />
+      <Slider
+        label="标题下方留白"
+        value={prefs.headingGapBottom}
+        min={0}
+        max={12}
+        step={0.5}
+        suffix=" em"
+        onChange={(v) => update({ headingGapBottom: v })}
+      />
     </>
   )
 }

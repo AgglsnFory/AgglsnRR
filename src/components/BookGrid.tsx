@@ -104,6 +104,15 @@ interface Props {
   onOpen: (book: Book) => void
   onRemove: (book: Book) => void
   onEditTags: (book: Book) => void
+  /** 再开一个窗口，并直接打开这本书 */
+  onOpenNewWindow: (book: Book) => void
+  /**
+   * 设置里「允许多开」关掉时为 false：入口**置灰**而不是隐藏。
+   *
+   * 隐藏会让人以为「这个功能没了」，置灰 + 一句「设置里已关闭多开」才说得清
+   * 是哪儿不对；灰掉的按钮还留在原位，位置感也不会每次随设置跳动。
+   */
+  multiInstance: boolean
 }
 
 /** 书卡右下角那个标签图标 */
@@ -114,12 +123,46 @@ const IconTag = () => (
   </svg>
 )
 
-export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props) {
+/** 书卡右下角那个「新窗口」图标：两个错开的方框 */
+const IconWindow = () => (
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={1.4}>
+    <rect x="2.2" y="3" width="8.2" height="8.2" rx="1.3" />
+    <path d="M5.9 6.4h7.9v7.9H5.9z" />
+  </svg>
+)
+
+export default function BookGrid({
+  books,
+  onOpen,
+  onRemove,
+  onEditTags,
+  onOpenNewWindow,
+  multiInstance,
+}: Props) {
   const covers = useCoverUrls(books)
   // 正在等第二次确认的书 id。点第一下「×」只把它点亮，再点一下才真删。
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null)
   // 确认态的定时器：过了这个时间自动退回常态，避免「点了一下之后卡在半亮状态」
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  /**
+   * 右键菜单。`null` = 没开。
+   *
+   * 记录鼠标坐标而不是「相对第几张卡片」：菜单是 fixed 的，跟着视口走，
+   * 书架滚动时它不该跟着卡片跑 —— 那会变成一个飘在半空的框。
+   */
+  const [menu, setMenu] = useState<{ book: Book; x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null)
+    }
+    // 只认 Esc。点别处关闭交给那层透明遮罩 —— 用 document 监听的话，
+    // 右键另一张卡片时会先关掉旧菜单、再被新菜单覆盖，顺序上很容易出错。
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menu])
 
   const armRemove = (book: Book) => {
     if (confirmTimer.current) clearTimeout(confirmTimer.current)
@@ -167,6 +210,15 @@ export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props)
               }
             }}
             title={`${book.path}\n${humanSize(book.size)}`}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              // 菜单大致 180 宽、170 高，贴到右下角时往回收一点，别跑出窗外
+              setMenu({
+                book,
+                x: Math.min(e.clientX, window.innerWidth - 192),
+                y: Math.min(e.clientY, window.innerHeight - 176),
+              })
+            }}
           >
             <div className="card-cover">
               {covers[book.id] ? (
@@ -187,6 +239,17 @@ export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props)
                 {readable ? book.format : '待支持'}
               </span>
               <div className="card-tools">
+                <button
+                  className="card-tool"
+                  title={multiInstance ? '在新窗口打开' : '设置里已关闭「允许多开」'}
+                  disabled={!multiInstance}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenNewWindow(book)
+                  }}
+                >
+                  <IconWindow />
+                </button>
                 <button
                   className="card-tool"
                   title="标签"
@@ -244,6 +307,64 @@ export default function BookGrid({ books, onOpen, onRemove, onEditTags }: Props)
           </div>
         )
       })}
+      {/* 右键菜单。遮罩层负责「点别处关掉」—— 它压在菜单下面、其它一切上面，
+          点它就等于点空白；不用 document 监听是为了躲开右键的顺序坑。 */}
+      {menu && (
+        <>
+          <div
+            className="ctx-veil"
+            onMouseDown={() => setMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setMenu(null)
+            }}
+          />
+          <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+            <button
+              role="menuitem"
+              onClick={() => {
+                setMenu(null)
+                onOpen(menu.book)
+              }}
+            >
+              打开
+            </button>
+            <button
+              role="menuitem"
+              disabled={!multiInstance}
+              title={multiInstance ? undefined : '设置里已关闭「允许多开」'}
+              onClick={() => {
+                setMenu(null)
+                onOpenNewWindow(menu.book)
+              }}
+            >
+              在新窗口打开
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                setMenu(null)
+                onEditTags(menu.book)
+              }}
+            >
+              编辑标签
+            </button>
+            <button
+              role="menuitem"
+              className="ctx-danger"
+              /* 右键菜单里点「移除」直接生效 —— 卡片上那个 × 的两段式确认是给
+                 误触准备的，而这里要经过「右键 → 瞄准菜单项」两次定位，不算误触。
+                 后果照样写在文案里，不让人以为是「关掉窗口」。 */
+              onClick={() => {
+                setMenu(null)
+                onRemove(menu.book)
+              }}
+            >
+              从书库移除（笔记与进度一并删除）
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

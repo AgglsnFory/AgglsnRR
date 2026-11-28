@@ -1,6 +1,11 @@
 import { FONT_FAMILIES, midStrokePx, readerColors } from '../prefs'
 import type { Prefs } from '../prefs'
 import type { BookFrame } from './bookFrame'
+import {
+  HEADING_BLOCK_CLASS,
+  HEADING_BOOST_CLASS,
+  HEADING_CLASS,
+} from './markHeadings'
 
 /**
  * 把主题与排版参数注入 foliate 的书页。
@@ -156,6 +161,34 @@ function typography(p: Prefs): string {
     ${p.fontWeight > 400 ? boldRules(p) : ''}
     p { text-indent: ${p.indent}em !important; margin: 0 0 0.55em; }
     h1, h2, h3, h4, h5, h6, blockquote, li, td, th, figcaption, caption { text-indent: 0; }
+
+    /* ---- 章标题兜底（见 markHeadings.ts）----
+       标题元素由目录文字精确定位后打上标记 class。这里只兜底**字号下限**与
+       **粗细**：书原本就够大的标题（如剑来 1.667em）只加粗、不动字号；偏小的
+       （如庆余年 1.125em）才放大到 1.5 倍正文。居中、颜色、上下边距等一律
+       不动 —— 那是书的排版，不属于「正文参数」，不该被我们接管。
+       ⚠️ 用 rem 不用 em：html 的 font-size 就是字号滑块值、body 是 1rem，
+       于是 1.5rem = 正文的 1.5 倍；用 em 会在多层 span 嵌套里逐层累乘。
+       这段只在「我的格式」下注入 —— 「原文格式」整套 typography 都不进，
+       标题也就原样保留。 */
+    .${HEADING_CLASS} { font-weight: 700; }
+    .${HEADING_BOOST_CLASS} { font-size: 1.5rem; }
+
+    /* ---- 章标题：不首行缩进、靠左、上下留白 ----
+       标记打在承载标题的块级元素上（见 markHeadings），因为这几样都是块级属性：
+       庆余年的标题是 p > span > span，我们打在内层 span 上的兜底字号/粗细有效，
+       但缩进和对齐只认外层那个 p。
+       ⚠️ 都要 !important：全局 p { text-indent: Nem !important; margin:... }
+       与 body p { text-align: ... !important } 是直接命中这个 p 的，类选择器
+       带上 !important 才压得住（特异性 .class > 元素名）。
+       留白用 em 跟着正文走 —— 用户调大字号时同比放大。具体值用户可调
+       （偏好里的 headingGapTop / headingGapBottom，默认上 4em / 下 2em）。 */
+    .${HEADING_BLOCK_CLASS} {
+      text-indent: 0 !important;
+      text-align: left !important;
+      margin-top: ${p.headingGapTop}em !important;
+      margin-bottom: ${p.headingGapBottom}em !important;
+    }
   `
 }
 

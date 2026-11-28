@@ -340,6 +340,17 @@ export const api = {
   getSettings: () => invoke<Record<string, string>>('get_settings'),
   setSetting: (key: string, value: string) => invoke<void>('set_setting', { key, value }),
 
+  // ---- 窗口与实例 ----
+  /**
+   * 本次启动要直接打开哪本书。
+   *
+   * 只有「在新窗口打开」拉起的那份进程才带 `--book <id>`；双击图标正常启动
+   * 返回 null，前端照常停在书库。
+   */
+  startupBook: () => invoke<number | null>('startup_book'),
+  /** 再启动一份本程序的进程，并让它直接打开这本书。`null` = 只开一个空窗口 */
+  openInNewWindow: (bookId: number | null) => invoke<void>('open_in_new_window', { bookId }),
+
   // ---- 全文检索 ----
   /** 建索引（增量）。`force` 忽略已有索引全部重抽。 */
   buildIndex: (force = false) => invoke<IndexReport>('build_index', { force }),
