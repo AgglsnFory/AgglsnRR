@@ -5,6 +5,7 @@ import { applyFoliateLayout } from './applyFoliateLayout'
 import { repairEpubResources } from './epubRepair'
 import { searchBookText } from './foliateSearch'
 import type {
+  ChapterRef,
   PagePos,
   PaintItem,
   ReaderProps,
@@ -161,7 +162,13 @@ function flattenToc(items: any[], level = 0, out: TocItem[] = []): TocItem[] {
   for (const item of items ?? []) {
     const label = String(item?.label ?? '').trim()
     if (item?.href) {
-      out.push({ label: label || '(无标题)', locator: String(item.href), level })
+      // tocKey 与 ChapterRef 那侧用同一套算法（见 tocKeyOf），目录才认得"当前这一章"
+      out.push({
+        label: label || '(无标题)',
+        locator: String(item.href),
+        level,
+        tocKey: tocKeyOf(item),
+      })
     }
     if (item?.subitems?.length) flattenToc(item.subitems, level + 1, out)
   }
@@ -185,6 +192,81 @@ function speechMarkColor(): string {
 /** foliate 的 relocate 会给出 CFI 字符串；存它、回跳也用它（goTo 认 CFI 字符串）。 */
 function cfiOf(detail: any): string {
   return typeof detail?.cfi === 'string' ? detail.cfi : ''
+}
+
+/**
+ * 目录树 → 「每一项到它自己的标签路径」。
+ *
+ * 为什么要这张表：foliate 的 `relocate` 只给命中的**那一条** tocItem，而出版书的
+ * 目录是嵌套的 —— 这本《剑来》合集的顶层是各册名（「剑来2：忽为远行客」），
+ * 册名底下才是「第二章 先生」。只用 tocItem.label，顶栏就只能显示「第二章 先生」，
+ * 看不出自己在第几册、哪一卷。
+ *
+ * 键用**对象引用**：tocItem 就是从这棵树上取下来的同一个对象，比按 label/href
+ * 比字符串可靠得多。表按 `book.toc` 数组缓存（WeakMap）—— 目录只在开书时解析一次，
+ * 翻页不会每次都重走整棵树。
+ */
+const trailCache = new WeakMap<object, Map<any, string[]>>()
+
+function trailsOf(toc: any[]): Map<any, string[]> {
+  const key = toc as unknown as object
+  const cached = trailCache.get(key)
+  if (cached) return cached
+  const map = new Map<any, string[]>()
+  const walk = (list: any, prefix: string[]) => {
+    for (const item of list ?? []) {
+      if (!item) continue
+      const label = typeof item.label === 'string' ? item.label.trim() : ''
+      const trail = label ? [...prefix, label] : prefix
+      if (trail.length) map.set(item, trail)
+      if (item.subitems?.length) walk(item.subitems, trail)
+    }
+  }
+  walk(toc, [])
+  trailCache.set(key, map)
+  return map
+}
+
+/**
+ * 目录项的稳定键 —— 与 `TocItem.tocKey` 同源，两边字符串相等就是同一项。
+ *
+ * 优先用 foliate `TOCProgress` 给每个目录项打的扁平序号（progress.js 的 `assignIDs`，
+ * 顺序与我们 flattenToc 一致）：它是唯一不会重样的。没有序号时退回 href ——
+ * 同一个 xhtml 里父子两项共用文件，href 会撞，所以它只是兜底。
+ */
+function tocKeyOf(item: any): string | undefined {
+  if (typeof item?.id === 'number') return `i${item.id}`
+  if (typeof item?.href === 'string') return `h${item.href}`
+  return undefined
+}
+
+/**
+ * 当前目录项 → 顶栏/目录要的那份「你在哪儿」：完整路径 + 对应目录项的键。
+ *
+ * 完整路径是「剑来2：忽为远行客 · 第二章 先生」这样从册/卷一级级下来 —— foliate
+ * 的 `relocate` 只给命中的**那一条** tocItem，父级得自己回目录树里找。
+ *
+ * 返回 null = 这本书没有可用目录（版权页、扫描转出来的 epub 很常见），
+ * 那时顶栏整句都不显示、目录也不高亮任何一项 —— 编一个假位置比不显示更糟。
+ */
+function chapterRefOf(view: any, item: any): ChapterRef | null {
+  if (!item) return null
+  const label = typeof item.label === 'string' ? item.label.trim() : ''
+  const tocKey = tocKeyOf(item)
+  const toc = view?.book?.toc
+  if (!Array.isArray(toc)) return label ? { label, tocKey } : null
+  const map = trailsOf(toc)
+  const exact = map.get(item)
+  if (exact?.length) return { label: exact.join(' · '), tocKey }
+  // 引用没命中（foliate 某些版本会把 tocItem 重新包一层）→ 退回按 href + label 找。
+  // 实在找不到才用自己那一条：宁可少显示几层祖先，也别显示成空。
+  if (typeof item.href === 'string') {
+    for (const [node, trail] of map) {
+      if (node?.href === item.href && node?.label === item.label)
+        return { label: trail.join(' · '), tocKey }
+    }
+  }
+  return label ? { label, tocKey } : null
 }
 
 export default function FoliateReader({
@@ -513,8 +595,10 @@ export default function FoliateReader({
           const detail = e.detail ?? {}
           // 章节名与位置留给划词用：存批注时要记「这句话在哪一章、全书第几成」，
           // 而那一刻只有选区、没有 relocate 事件，所以顺手缓存下来。
+          // 章名存**完整目录路径**（册/卷 › 章），批注列表与 AI 引文都用得上。
+          const here = chapterRefOf(view, detail.tocItem)
           where.current = {
-            chapter: detail.tocItem?.label ?? null,
+            chapter: here?.label ?? null,
             percent: Number(detail.fraction) || 0,
           }
           // 记下这一章渲染出来的真实有效屏数 —— pagePos 据此把各章真实累加，跨章页码才连续。
@@ -528,10 +612,14 @@ export default function FoliateReader({
           if (typeof sec === 'number' && sec >= 0 && eff > 0) {
             secPages.current.set(sec, eff)
           }
+          // 章节名顺手传给顶栏（"剑来2：忽为远行客 · 第二章 先生"）与目录高亮。
+          // 有些书的 toc 只覆盖部分节 / 干脆没有 toc，那时是 null —— 两处都不显示，
+          // 不编一个假章名出来。
           cbRef.current.onProgress(
             cfiOf(detail),
             Number(detail.fraction) || 0,
             pagePos(view, detail, frameRef.current.cols, secPages.current),
+            here,
           )
         })
 

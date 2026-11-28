@@ -419,9 +419,8 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
           三档（常规 / 适中 / 加粗），但**只有一档是字体自己给的**：中文字族只有
           「常规 + 粗体」两个字面，「适中」是给常规字面加一层细描边凑出来的，
           「加粗」走合成粗体（黑体有真粗体）。理由见 prefs 的 FontWeight。
-          ⚠️ 宋体 / 楷体连粗体字面都没有：两档都靠浏览器合成，笔画密的字会发糊。
-          这条提示只在**真会撞上**的组合下出现（选了宋体/楷体 且 档位非常规），
-          否则每本黑体的书都挂一句废话。 */}
+          宋体 / 楷体连粗体字面都没有，两档都靠浏览器合成、笔画密的字会发糊 ——
+          这点**只写在按钮的 title 里**，不在面板上挂常驻说明（用户嫌吵）。 */}
       <div className="field">
         <label>
           字重
@@ -439,12 +438,6 @@ export default function TypeControls({ measureChars }: { measureChars?: number }
             </button>
           ))}
         </div>
-        {prefs.fontWeight > 400 &&
-          (prefs.fontFamily === 'song' || prefs.fontFamily === 'kai') && (
-            <p className="ink-hint">
-              {`${FONT_FAMILIES[prefs.fontFamily].label}没有粗体字面：「适中」是给常规字加一层细描边、「加粗」由浏览器合成 —— 笔画密的字可能发糊，要干净的粗体请换「黑体」（「适中」在哪种字体上都是描边出来的）`}
-            </p>
-          )}
       </div>
 
       <div className="field">

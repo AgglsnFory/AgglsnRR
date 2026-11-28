@@ -484,6 +484,25 @@ html[data-os='mac'] .titlebar {
   text-overflow: ellipsis;
 }
 
+/* 书名右边那句「第三章 风起 · 第 42 页」。
+   与书名同一套收缩规则（自己省略、`title` 看全），但**上限更小**：
+   窗口窄的时候它是次要信息，该比书名先让步。
+   左边那条竖线把它和书名分开 —— 靠 gap 分不开，两段都是同色小字，
+   不留线看着像一个整句。 */
+.tb-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 26vw;
+  padding-left: 9px;
+  border-left: 1px solid color-mix(in srgb, var(--reader-fg) 16%, transparent);
+  font-size: 12px;
+  font-weight: 400;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 左侧「书库」按钮**不参与收缩**：窄窗口下该先让书名截短，
    而不是把这个按钮压得只剩半个字（那边是唯一回书库的路） */
 .titlebar-left > .tb-btn {
@@ -797,6 +816,34 @@ html[data-os='mac'] .titlebar {
 
 .search:focus {
   width: 240px;
+  border-color: var(--accent-ink, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 书库排序下拉。
+   ⚠️ 全局 `select` 规则里有 `width: 100%`，顶栏里必须改回自适应宽度，
+   否则它会抢走一整行、把搜索框挤到掉行。圆角/内边距跟搜索框对齐成一个胶囊，
+   两个控件挨着才像一组。箭头沿用全局那条 chevron 背景图，这里不动它。 */
+.topbar .sort {
+  flex: none;
+  width: auto;
+  height: 28px;
+  padding: 0 26px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  outline: none;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar .sort:hover {
+  border-color: var(--border-strong);
+}
+
+.topbar .sort:focus {
   border-color: var(--accent-ink, var(--accent));
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -2440,6 +2487,29 @@ html[data-os='mac'] .titlebar {
 .toc-item[data-level='1'] {
   padding-left: 22px;
   font-size: 12px;
+}
+
+/* 「你在这里」：读到哪一章，目录里那一项就亮起来。
+   用的是**左侧一条竖线 + 主文字色**，不是整块底色 —— 目录本来就密，
+   整行铺底色会让整张列表看成一片色块，反而找不出是哪一行。
+   竖线还有个好处：缩进层级不同（data-level 会改 padding-left）时，
+   不管多深都贴着同一根左边缘，一眼能看出"读到这儿"。 */
+.toc-item[data-on='true'] {
+  position: relative;
+  color: var(--fg);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+
+.toc-item[data-on='true']::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 /* ---------- 设置 / 排版控件 ---------- */

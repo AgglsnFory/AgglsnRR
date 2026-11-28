@@ -125,7 +125,15 @@ export default function TxtReader({
   useEffect(() => {
     if (!chapters) return
     onToc(
-      chapters.map((c, i): TocItem => ({ label: c.title, locator: String(i), level: 0 })),
+      chapters.map(
+        (c, i): TocItem => ({
+          label: c.title,
+          locator: String(i),
+          level: 0,
+          // 与 onProgress 里那份 ChapterRef.tocKey 对齐，目录才知道高亮哪一项
+          tocKey: String(i),
+        }),
+      ),
     )
   }, [chapters, onToc])
 
@@ -235,6 +243,11 @@ export default function TxtReader({
       JSON.stringify({ c: index, p: safePage }),
       Math.min(1, Math.max(0, percent)),
       pos,
+      // 顶栏那句「第 3 节」与目录里的高亮共用这一份。
+      // TXT 的「目录项」就是章节本身，tocKey 用章序号 —— 与下面 onToc 里发出去的同一个值。
+      chapters[index]?.title
+        ? { label: chapters[index].title, tocKey: String(index) }
+        : null,
     )
   }, [chapters, index, safePage, pageCount, scrolled, scrollRatio, bookChars, cols, columnCount, onProgress])
 

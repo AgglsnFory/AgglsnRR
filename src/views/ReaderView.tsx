@@ -14,6 +14,7 @@ import ComicReader from '../readers/ComicReader'
 import PdfReader from '../readers/PdfReader'
 import TxtReader from '../readers/TxtReader'
 import type {
+  ChapterRef,
   PagePos,
   ReaderApi,
   ReaderProps,
@@ -261,7 +262,31 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
    * **不进数据库** —— 可重排书的页码随字号和窗口变，存下来没有意义（见 PagePos）。
    */
   const [pagePos, setPagePos] = useState<PagePos | undefined>()
+  /**
+   * 当前所在章节，给顶栏那句「第三章 风起」和目录里的「你在这里」用。
+   *
+   * 单独一个 state 而不是并进 `pagePos`：滚动模式下没有页码、但章节照样是知道的，
+   * 两者的可得性不一样。null = 引擎不知道（PDF / 漫画），或这本书的目录没覆盖到这一节。
+   */
+  const [chapterNow, setChapterNow] = useState<ChapterRef | null>(null)
+  // 换书先清空：新引擎第一次 relocate 之前，顶栏不该挂着上一本书的章名
+  useEffect(() => {
+    setChapterNow(null)
+  }, [book.id])
   const [drawer, setDrawer] = useState<Drawer>(null)
+  /**
+   * 目录面板里「当前这一章」那个按钮。打开面板时把它滚进视野 ——
+   * 读到第 20 章的人打开目录，列表却从头开始，那高亮就等于没做。
+   */
+  const tocHereRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (drawer !== 'toc') return
+    // 面板有 0.2s 的滑入动画，等它落位再滚 —— 否则滚的是动画中间态，滚完还会被撑回来
+    const t = window.setTimeout(() => {
+      tocHereRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }, 220)
+    return () => window.clearTimeout(t)
+  }, [drawer])
   /**
    * 搜索框里正在打的字。
    * **它只是个受控输入框**，改了不触发搜索 —— 边打边搜会让每敲一个字都全书扫一遍，
@@ -624,11 +649,18 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const canGoForward = hist.index < hist.stack.length - 1
 
   const handleProgress = useCallback(
-    (locator: string, pct: number, pos?: PagePos) => {
+    (locator: string, pct: number, pos?: PagePos, chapter?: ChapterRef | null) => {
       const prevLocator = latest.current.locator
       latest.current = { locator, percent: pct }
       setPercent(pct)
       setPagePos(pos)
+      // 章节**变了才** setState：这个回调在连续翻页时会被引擎连着叫几十次，
+      // 每次都 set 一个新对象会让整个 ReaderView（两千多行 JSX）白重渲染一轮。
+      // 引擎每次都会新建 ChapterRef 对象，所以不能比引用，要比里面那两个字段。
+      setChapterNow((cur) => {
+        const next = chapter ?? null
+        return cur?.label === next?.label && cur?.tocKey === next?.tocKey ? cur : next
+      })
       // ---- 位置历史（前进/后退那两个按钮）----
       // 位置**变了**才记一笔：连续翻页时引擎会连着报几十次进度，
       // 每次都塞进栈里的话，一次回退就得按几十下。
@@ -1535,6 +1567,19 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
   const selRect = sel?.rect ?? null
   const selBelow = !!selRect && selRect.top < 200
   const title = book.author ? `${book.title} · ${book.author}` : book.title
+  /**
+   * 顶栏书名右边那句「看到第几章」。
+   *
+   * **只显示章节，不显示页码**（2026-11-28 主人定）：页码在页脚已经有一份，
+   * 顶栏再挂一遍是重复；而且可重排书的页码随字号与窗口变，摆在这里反而像"总页数"。
+   *
+   * 章名本身是**目录里的完整路径**（册/卷 › 章），由引擎拼好传上来 ——
+   * 「剑来2：忽为远行客 · 第二章 先生」而不是光秃秃的「第二章 先生」。
+   * 长度靠 `.tb-where` 的省略号收，全句悬停可见。
+   */
+  const whereText = chapterNow?.label ?? ''
+  /** 目录里「你在这里」那一项的键。undefined = 不知道，目录就一项都不强调 */
+  const tocHereKey = chapterNow?.tocKey
   // 抽屉开着时标题栏必须常驻，否则一移开鼠标就没法关掉它
   const chromeOn = chrome || drawer !== null
 
@@ -1615,6 +1660,14 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
             <span className="tb-book" title={title}>
               {title}
             </span>
+            {/* 「看到第几章」。紧贴书名右边，与书名同一条基线；
+                两段各自省略、各自有 title 悬停看全 —— 书名长的时候先截书名、
+                章名跟着收，不会把右侧那排入口挤出去。样式在 `.tb-where`。 */}
+            {whereText && (
+              <span className="tb-where" title={whereText}>
+                {whereText}
+              </span>
+            )}
           </>
         }
         right={
@@ -2115,19 +2168,27 @@ export default function ReaderView({ book, onClose, onNotify }: Props) {
                 (toc.length === 0 ? (
                   <p className="drawer-note">这本书没有提供可用的目录信息。</p>
                 ) : (
-                  toc.map((item, i) => (
-                    <button
-                      key={`${item.locator}-${i}`}
-                      className="toc-item"
-                      data-level={item.level}
-                      onClick={() => {
-                        nav?.goTo(item.locator)
-                        setDrawer(null)
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  ))
+                  toc.map((item, i) => {
+                    // 「你在这里」：只认引擎给的 tocKey，不按 label 猜 ——
+                    // 目录里重名的章（每册都有「第一章」）按文字比会同时点亮好几项。
+                    const here = !!tocHereKey && item.tocKey === tocHereKey
+                    return (
+                      <button
+                        key={`${item.locator}-${i}`}
+                        className="toc-item"
+                        data-level={item.level}
+                        data-on={here}
+                        aria-current={here ? 'location' : undefined}
+                        ref={here ? tocHereRef : undefined}
+                        onClick={() => {
+                          nav?.goTo(item.locator)
+                          setDrawer(null)
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  })
                 ))}
 
               {drawer === 'marks' && (

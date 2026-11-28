@@ -11,6 +11,8 @@ import TagPicker from './components/TagPicker'
 import TitleBar from './components/TitleBar'
 import { readerColorVars } from './palette'
 import { readerColors, usePrefs, useResolvedTheme } from './prefs'
+import { LIBRARY_SORTS, compareBooks } from './librarySort'
+import type { LibrarySort } from './librarySort'
 import AnnotationsView from './views/AnnotationsView'
 import ReaderView from './views/ReaderView'
 import SearchView from './views/SearchView'
@@ -44,7 +46,7 @@ const TAB_TITLE: Record<Tab, string> = {
 }
 
 export default function App() {
-  const { prefs } = usePrefs()
+  const { prefs, update } = usePrefs()
   const theme = useResolvedTheme(prefs.theme, prefs.paperColor)
 
   const [books, setBooks] = useState<Book[]>([])
@@ -274,14 +276,16 @@ export default function App() {
         ? tagged
             .filter((b) => b.lastOpenedAt)
             .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))
-        : tagged
+        : // 先复制再排：tagged 很可能就是 books 本身（没开标签筛选时），
+          // 原地 sort 会改到 state 那个数组，React 不会知道，下次 refresh 才「忽然」变回来
+          [...tagged].sort((a, b) => compareBooks(a, b, prefs.librarySort))
     if (!keyword) return base
     return base.filter(
       (b) =>
         b.title.toLowerCase().includes(keyword) ||
         (b.author ?? '').toLowerCase().includes(keyword),
     )
-  }, [books, tab, query, tagFilter])
+  }, [books, tab, query, tagFilter, prefs.librarySort])
 
   // 阅读态：窗口只由阅读器自己接管，标题栏由 ReaderView 提供
   if (reading) {
@@ -366,6 +370,26 @@ export default function App() {
                 <span className="count">
                   {tab === 'recent' ? `${visible.length} 本在读` : `共 ${visible.length} 本`}
                 </span>
+                {/* 排序放在「添加」按钮**左侧**：那两个按钮与搜索框之间是靠
+                    负 margin 收窄成 6px 的（见 styles.css 的 .topbar-add），
+                    插在它们和搜索框中间会把这对关系拆开。
+                    只在书库页给：「最近在读」的语义本身就是按打开时间倒序，
+                    在那儿再放个排序下拉，等于允许用户把这一页的定义改掉 */}
+                {tab === 'library' && (
+                  <select
+                    className="sort"
+                    value={prefs.librarySort}
+                    aria-label="排序方式"
+                    title="书库排序方式"
+                    onChange={(e) => update({ librarySort: e.target.value as LibrarySort })}
+                  >
+                    {LIBRARY_SORTS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {/* 两个「添加」按钮搬到这里（搜索框左边）了—— 从侧栏底部移过来，
                     见 Sidebar.tsx 里 AddButtons 的注释。书库页才给：
                     在别的页签上加书，那动作离当前语境太远。 */}

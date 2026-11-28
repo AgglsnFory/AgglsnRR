@@ -6,6 +6,28 @@ export interface TocItem {
   label: string
   locator: string
   level: number
+  /**
+   * 目录项的稳定键 —— 与 `ChapterRef.tocKey` 相等就表示「当前就在这一项」。
+   *
+   * 为什么不直接用 `locator` 比：foliate 那边同一个 xhtml 里的多个锚点、以及
+   * 「册名」和「第一章」共用一个文件时，href 会重样；TXT 那边 locator 带着页号
+   * （`{c:3,p:2}`），跟目录里 `{c:3,p:0}` 永远不相等。所以让引擎各自给自己一个
+   * 与"当前进度"同源的键（foliate 用目录项的扁平 id、TXT 用章序号），比字符串最稳。
+   */
+  tocKey?: string
+}
+
+/**
+ * 当前所在章节。顶栏那句位置提示与目录里的「你在这里」共用这一份。
+ *
+ * 由引擎上报（见 `ReaderProps.onProgress` 的第 4 个参数）——
+ * 只有引擎知道自己在哪一节，界面这边拿到的是 locator，反查目录既慢又会错。
+ */
+export interface ChapterRef {
+  /** 完整目录路径，各级用 ` · ` 连接：「剑来2：忽为远行客 · 第二章 先生」 */
+  label: string
+  /** 对应目录项的 `tocKey`；对不上（书里没有可用目录）时不传，目录就不高亮任何一项 */
+  tocKey?: string
 }
 
 /**
@@ -198,8 +220,19 @@ export interface ReaderProps {
    * `pos` 是**页脚要显示的页码**，可给可不给：滚动模式下「翻到第几页」本来
    * 就不成立、固定版式的书在排版完成前也算不出来 —— 那时不传，页脚退回百分比。
    * 进度本身（locator + percent）与它无关，照常上报。
+   *
+   * `chapter` 是**当前章节**（完整目录路径 + 对应目录项键），给顶栏那句位置提示
+   * 和目录面板里的「你在这里」用。不要只传最内层那一级的标签 —— 出版书的目录
+   * 是嵌套的，只给「第二章 先生」看不出在第几册、哪一卷。
+   * 只有真知道章节的引擎才传（foliate 查目录树、TXT 看自己切出来的章头）；
+   * PDF / 漫画根本没有章节的概念，不传 —— 顶栏不显示这一句，目录也不高亮。
    */
-  onProgress: (locator: string, percent: number, pos?: PagePos) => void
+  onProgress: (
+    locator: string,
+    percent: number,
+    pos?: PagePos,
+    chapter?: ChapterRef | null,
+  ) => void
   onReady: (api: ReaderApi) => void
   onToc: (toc: TocItem[]) => void
   /**

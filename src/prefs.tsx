@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react'
 import { api } from './api'
 import { FLIP_EASE_DEFAULT } from './flipEase'
+import { normalizeLibrarySort } from './librarySort'
+import type { LibrarySort } from './librarySort'
 import { BASE_ACCENT, adaptiveAccent, isDarkPaper, normHex, effectiveInk, suggestInk } from './palette'
 import type { MeasureKey } from './readers/bookFrame'
 
@@ -258,6 +260,16 @@ export interface Prefs {
    * 这个值是**每台设备自己的**，不在同步范围内（同步目录不可能自己同步自己）。
    */
   syncDir: string
+  /**
+   * **书库首页**的排序方式。默认「最近打开」。
+   *
+   * 默认值不是随手挑的：后端 `list_books` 本来就按「最近打开优先，其次书名」
+   * 返回，所以默认档与加这个下拉之前**顺序完全一致**，不给老用户惊喜。
+   *
+   * 它只影响「书库」页；「最近在读」页有自己的固定语义（按打开时间倒序），
+   * 不受这里影响 —— 否则那一页会变成「排序随便改改就少了几本」的迷惑现场。
+   */
+  librarySort: LibrarySort
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -312,6 +324,8 @@ export const DEFAULT_PREFS: Prefs = {
   // 空串 = 没开同步。不猜一个「像那么回事」的目录：同步涉及把阅读记录写到
   // 用户自己的网盘里去，必须是用户明确选了一个目录才开始
   syncDir: '',
+  // 与后端 list_books 的 ORDER BY 同序 —— 加这个下拉之前书架就是这么排的
+  librarySort: 'recent',
 }
 
 export const MEASURE_LABELS: Record<MeasureKey, string> = {
@@ -455,6 +469,9 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
           inkColor: normHex(String(merged.inkColor), DEFAULT_PREFS.inkColor),
           // 字重同理：旧版三档残留的 600 要并进「加粗」，否则控件全不高亮
           fontWeight: normWeight(merged.fontWeight),
+          // 排序值来自外部存储，认不出来就回默认档 —— 让 sort 拿到 undefined
+          // 会把书架次序变成随机的（比较器返回 undefined，sort 当 0 处理）
+          librarySort: normalizeLibrarySort(merged.librarySort),
         })
       })
       .catch(() => {})
