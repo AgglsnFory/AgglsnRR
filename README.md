@@ -31,10 +31,10 @@ npm run tauri dev
 ### 构建安装包
 
 ```bash
-npm run tauri build
+npm run build:update
 ```
 
-产物在 `src-tauri/target/release/bundle/`（Windows 下为 `.msi` / `.exe`）。
+产物在 `src-tauri/target/release/bundle/`，并生成 `src-tauri/target/release/latest.json`。在线更新的签名、构建和发布步骤见 [UPDATE.md](UPDATE.md)。
 
 > 本项目的 `identifier` 与 Cargo 包名为 `bookshelf`（历史原因），产品名显示为 `AgglsnRR`。已有数据目录请勿随意改这两项，否则书库要搬家。
 
@@ -43,7 +43,7 @@ npm run tauri build
 1. 首次启动，点顶栏的 **添加图书**（选文件）或 **添加目录**（批量扫一个文件夹）。书是「引用式」加入的 —— 只记录路径，不复制、不改动你的原文件。
 2. 在书架点任意一本书进入阅读。
 3. 阅读中按 **← / →** 或 **PageUp / PageDown** 翻页，**空格**下一页，**Ctrl/Cmd + F** 全文搜索，**Esc** 关面板。
-4. 点顶栏排版按钮调字号、字体、主题；左下角 **菜单** 里有设置、检查更新、数据目录、意见反馈、关于、退出。
+4. 点顶栏排版按钮调字号、字体、主题；左下角 **AgglsnRR** 按钮里有设置、检查更新、数据目录、意见反馈、关于、退出。
 
 ## 示例
 

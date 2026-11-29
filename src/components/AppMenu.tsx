@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import appIcon from '../../app-icon.png'
 import { api } from '../api'
-import type { UpdateInfo } from '../api'
+import type { UpdateInfo, UpdateProgress } from '../api'
 
 /**
  * 侧栏最底部那个菜单按钮。点开弹出一张菜单，放常用入口：
@@ -10,12 +12,12 @@ import type { UpdateInfo } from '../api'
  * 为什么做成菜单而不是多列几个图标：侧栏是「去哪一页」的导航，而这些
  * 是「对程序本身做点什么」——性质不同，不该跟书库/笔记挤成一列。
  *
- * 菜单用 fixed 定位、由按钮 rect 算出落点（往右上弹），配一张全屏遮罩：
+ * 菜单用 fixed 定位、由按钮 rect 算出落点（在按钮正上方弹出），配一张全屏遮罩：
  * 点任何空白处都关掉菜单，不必猜用户点的是背景还是滚动条。这个做法与
  * 书卡右键菜单（.ctx-veil / .ctx-menu）一致。
  */
 
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 const REPO = 'https://gitee.com/youngfuyi/agglsnread'
 const ISSUES = `${REPO}/issues`
 const MAIL = 'mailto:agglsn@163.com?subject=AgglsnRR%20%E5%8F%8D%E9%A6%88'
@@ -32,43 +34,88 @@ type UpdateState =
   | { status: 'found'; info: UpdateInfo }
   | { status: 'error'; message: string }
 
-const IconMenu = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth={1.35}>
-    <circle cx="8" cy="3.3" r="1.15" />
-    <circle cx="8" cy="8" r="1.15" />
-    <circle cx="8" cy="12.7" r="1.15" />
-  </svg>
-)
+interface InstallState {
+  busy: boolean
+  stage: 'downloading' | 'installing' | 'installed' | null
+  downloaded: number
+  total: number | null
+  error: string | null
+}
+
+const EMPTY_INSTALL: InstallState = {
+  busy: false,
+  stage: null,
+  downloaded: 0,
+  total: null,
+  error: null,
+}
 
 export default function AppMenu({ onTab, onNotify }: Props) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ left: 0, bottom: 0 })
   const [dialog, setDialog] = useState<'none' | 'update' | 'about'>('none')
   const [update, setUpdate] = useState<UpdateState>({ status: 'idle' })
+  const [installState, setInstallState] = useState<InstallState>(EMPTY_INSTALL)
   const btnRef = useRef<HTMLButtonElement | null>(null)
 
-  // 菜单开合时算落点。侧栏在左下，菜单往左下按钮的右上方弹。
+  // 菜单开合时算落点。侧栏按钮在左下，菜单从按钮正上方展开。
   const toggle = useCallback(() => {
     if (!open && btnRef.current) {
       const r = btnRef.current.getBoundingClientRect()
-      setPos({ left: r.right + 8, bottom: window.innerHeight - r.bottom + 4 })
+      setPos({ left: r.left, bottom: window.innerHeight - r.top + 8 })
     }
     setOpen((v) => !v)
   }, [open])
 
   const close = useCallback(() => setOpen(false), [])
 
-  // Esc 关菜单 / 关弹窗
+  // Esc 关菜单 / 关弹窗；更新安装过程中不让 Esc 把进度窗关掉。
   useEffect(() => {
     if (!open && dialog === 'none') return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || installState.busy) return
       if (dialog !== 'none') setDialog('none')
       else setOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, dialog])
+  }, [open, dialog, installState.busy])
+
+  // 后端下载/安装时通过事件推进度；监听器常驻，避免 Started 比 effect 更早到。
+  useEffect(() => {
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    void listen<UpdateProgress>('update-progress', ({ payload }) => {
+      switch (payload.event) {
+        case 'started':
+          setInstallState({ busy: true, stage: 'downloading', downloaded: 0, total: null, error: null })
+          break
+        case 'progress':
+          setInstallState((s) => ({
+            ...s,
+            busy: true,
+            stage: 'downloading',
+            downloaded: payload.downloaded,
+            total: payload.contentLength,
+          }))
+          break
+        case 'downloadFinished':
+        case 'installing':
+          setInstallState((s) => ({ ...s, busy: true, stage: 'installing' }))
+          break
+        case 'installed':
+          setInstallState((s) => ({ ...s, busy: false, stage: 'installed' }))
+          break
+      }
+    }).then((fn) => {
+      if (disposed) fn()
+      else unlisten = fn
+    }).catch(() => {})
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [])
 
   const act = (fn: () => void) => () => {
     close()
@@ -79,6 +126,7 @@ export default function AppMenu({ onTab, onNotify }: Props) {
   const checkForUpdate = act(async () => {
     setDialog('update')
     setUpdate({ status: 'checking' })
+    setInstallState(EMPTY_INSTALL)
     try {
       const info = await api.checkUpdate()
       setUpdate(info ? { status: 'found', info } : { status: 'latest' })
@@ -86,6 +134,20 @@ export default function AppMenu({ onTab, onNotify }: Props) {
       setUpdate({ status: 'error', message: e instanceof Error ? e.message : String(e) })
     }
   })
+
+  const installAutoUpdate = async () => {
+    setInstallState({ busy: true, stage: 'downloading', downloaded: 0, total: null, error: null })
+    try {
+      await api.installAutoUpdate()
+    } catch (e) {
+      setInstallState((s) => ({
+        ...s,
+        busy: false,
+        stage: null,
+        error: e instanceof Error ? e.message : String(e),
+      }))
+    }
+  }
 
   const openDataDir = act(async () => {
     try {
@@ -106,9 +168,18 @@ export default function AppMenu({ onTab, onNotify }: Props) {
   return (
     <>
       <div className="rail-footer">
-        <button ref={btnRef} className="nav-item" data-active={open} onClick={toggle} title="更多">
-          <span className="nav-glyph"><IconMenu /></span>
-          <span className="nav-label">菜单</span>
+        <button
+          ref={btnRef}
+          className="nav-item"
+          data-active={open}
+          onClick={toggle}
+          title="应用菜单"
+          aria-label="应用菜单"
+        >
+          <span className="nav-glyph">
+            <img className="menu-brand-icon" src={appIcon} alt="" draggable={false} />
+          </span>
+          <span className="nav-label menu-brand-name">AgglsnRR</span>
         </button>
       </div>
 
@@ -153,7 +224,9 @@ export default function AppMenu({ onTab, onNotify }: Props) {
       )}
 
       {dialog === 'update' && (
-        <div className="dlg-veil" onClick={() => setDialog('none')}>
+        <div className="dlg-veil" onClick={() => {
+          if (!installState.busy) setDialog('none')
+        }}>
           <div className="dlg" onClick={(e) => e.stopPropagation()}>
             <div className="dlg-title">检查更新</div>
             <div className="update-body">
@@ -178,17 +251,61 @@ export default function AppMenu({ onTab, onNotify }: Props) {
                   {update.info.body && (
                     <pre className="update-notes">{update.info.body.slice(0, 2000)}</pre>
                   )}
+                  {!update.info.autoUpdate && !update.info.assetUrl && (
+                    <div className="update-hint">
+                      没有找到当前系统和架构对应的安装包，请打开 Releases 页手动选择。
+                    </div>
+                  )}
                 </>
+              )}
+              {installState.error && (
+                <div className="update-hint update-error">{installState.error}</div>
+              )}
+              {installState.stage && (
+                <div className="update-progress">
+                  <div className="update-progress-label">
+                    {installState.stage === 'installing' && '下载完成，正在安装…'}
+                    {installState.stage === 'installed' && '更新完成，正在重启…'}
+                    {installState.stage === 'downloading' && (
+                      <>
+                        正在下载更新…
+                        {installState.total && installState.total > 0
+                          ? ` ${Math.min(100, Math.round(installState.downloaded / installState.total * 100))}%`
+                          : ` ${(installState.downloaded / 1024 / 1024).toFixed(1)} MB`}
+                      </>
+                    )}
+                  </div>
+                  {installState.stage === 'downloading' && (
+                    <div className="update-progress-track">
+                      <span style={{
+                        width: installState.total && installState.total > 0
+                          ? `${Math.min(100, installState.downloaded / installState.total * 100)}%`
+                          : '0%',
+                      }} />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
             <div className="dlg-foot">
-              <button onClick={() => {
+              <button disabled={installState.busy} onClick={() => {
                 const url = update.status === 'found' ? update.info.pageUrl : `${REPO}/releases`
                 void api.openExternal(url)
               }}>
                 打开 Releases 页
               </button>
-              {update.status === 'found' && update.info.assetUrl && (
+              {update.status === 'found' && update.info.autoUpdate && (
+                <button
+                  className="dlg-primary"
+                  disabled={installState.busy}
+                  onClick={() => void installAutoUpdate()}
+                >
+                  {installState.busy
+                    ? installState.stage === 'installing' ? '正在安装…' : '正在下载…'
+                    : '立即更新并重启'}
+                </button>
+              )}
+              {update.status === 'found' && !update.info.autoUpdate && update.info.assetUrl && (
                 <button
                   className="dlg-primary"
                   onClick={() => {
@@ -200,7 +317,7 @@ export default function AppMenu({ onTab, onNotify }: Props) {
                   下载安装包
                 </button>
               )}
-              <button onClick={() => setDialog('none')}>关闭</button>
+              <button disabled={installState.busy} onClick={() => setDialog('none')}>关闭</button>
             </div>
           </div>
         </div>

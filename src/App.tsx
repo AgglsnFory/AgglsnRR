@@ -367,16 +367,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <TitleBar
-        surface="chrome"
-        center={TAB_TITLE[tab]}
-        left={
-          <>
-            <span className="rail-mark" aria-hidden />
-            <span className="brand-name">AgglsnRR</span>
-          </>
-        }
-      />
+      <TitleBar surface="chrome" center={TAB_TITLE[tab]} />
 
       <div className="app">
         <Sidebar

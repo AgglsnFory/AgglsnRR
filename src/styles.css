@@ -509,17 +509,6 @@ html[data-os='mac'] .titlebar {
   flex: none;
 }
 
-.brand-name {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.titlebar .rail-mark {
-  width: 19px;
-  height: 19px;
-}
-
 .titlebar-right {
   display: flex;
   align-items: center;
@@ -643,25 +632,20 @@ html[data-os='mac'] .titlebar {
   overflow-y: auto;
 }
 
-.rail-mark {
-  position: relative;
-  width: 21px;
-  height: 21px;
-  flex: none;
-  border-radius: 5px;
-  background: linear-gradient(180deg, #4aa3ff 0%, #0a6fe0 100%);
-  box-shadow: 0 1px 2px rgba(0, 90, 200, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+.menu-brand-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 4px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.rail-mark::after {
-  content: '';
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 5px;
-  width: 1.5px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.8);
+.menu-brand-name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .nav-item {
@@ -1204,6 +1188,20 @@ html[data-os='mac'] .titlebar {
   background: var(--accent);
 }
 
+.dlg-foot button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dlg-foot button:disabled:hover {
+  filter: none;
+  background: transparent;
+}
+
+.dlg-foot .dlg-primary:disabled:hover {
+  background: var(--accent);
+}
+
 .about-body {
   padding: 16px 20px 4px;
 }
@@ -1275,6 +1273,34 @@ html[data-os='mac'] .titlebar {
   border-radius: 8px;
   padding: 10px 12px;
   margin: 4px 0 0;
+}
+
+.update-progress {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+}
+
+.update-progress-label {
+  margin-bottom: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.update-progress-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.update-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.15s ease;
 }
 
 /* 删除的二次确认态。

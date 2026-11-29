@@ -27,7 +27,7 @@ function appWindow(): Win | null {
 }
 
 interface Props {
-  /** 左侧：书库态放品牌，阅读态放返回按钮 */
+  /** 左侧：阅读态放返回按钮；书库态可留空 */
   left?: ReactNode
   /** 中间：当前上下文标题，绝对居中 */
   center?: string

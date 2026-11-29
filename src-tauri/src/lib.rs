@@ -817,12 +817,18 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()
     db::set_setting(&conn, &key, &value).map_err(err)
 }
 
-/// 检查更新：问 Gitee releases 拿最新版本与安装包直链。
+/// 检查更新：优先走签名的一键更新，release 没有 latest.json 时回退到安装包下载。
 /// 网络失败或仓库私有时返回 Err，前端降级成「打开 releases 页」。
 #[tauri::command(async)]
-async fn check_update() -> Res<Option<update::UpdateInfo>> {
+async fn check_update(app: tauri::AppHandle) -> Res<Option<update::UpdateInfo>> {
     // 版本从 Cargo.toml 的 env!("CARGO_PKG_VERSION") 取，和 tauri.conf.json 保持一致
-    update::check(env!("CARGO_PKG_VERSION")).await
+    update::check(&app, env!("CARGO_PKG_VERSION")).await
+}
+
+/// 下载、校验并安装更新，完成后重启应用。
+#[tauri::command(async)]
+async fn install_auto_update(app: tauri::AppHandle) -> Res<()> {
+    update::install(&app).await
 }
 
 /// 书库数据目录的绝对路径（设置页「数据目录」用）。
@@ -1426,6 +1432,7 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = data_dir(app.handle());
             let covers = dir.join("covers");
@@ -1549,6 +1556,7 @@ pub fn run() {
             get_settings,
             set_setting,
             check_update,
+            install_auto_update,
             app_data_dir,
             reveal_path,
             startup_book,

@@ -35,14 +35,14 @@ say "node $(node -v) · $(cargo --version)"
 }
 
 say "开始打包。Rust 那边要编全文索引和 UnRAR 的 C++，第一次要几分钟"
-npm run tauri build
+npm run build:update
 
 APP="src-tauri/target/release/bundle/macos/AgglsnRR.app"
 [ -d "$APP" ] || die "没找到 $APP —— 原因在上面的构建输出里。"
 
 say "打好了"
 printf '   应用  %s\n' "$APP"
-# dmg 的文件名带版本和架构（AgglsnRR_0.1.0_aarch64.dmg 这样），所以用通配找
+# dmg 的文件名带版本和架构（AgglsnRR_0.1.1_aarch64.dmg 这样），所以用通配找
 find src-tauri/target/release/bundle/dmg -name '*.dmg' -maxdepth 1 2>/dev/null |
   sed 's/^/   镜像  /'
 

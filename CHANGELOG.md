@@ -4,11 +4,20 @@
 
 类型标记：`Added` 新增 · `Changed` 变更 · `Fixed` 修复 · `Removed` 移除 · `Security` 安全。
 
-## [未发布]
+## [0.1.1] - 2026-11-29
 
 ### Added
 - 侧栏底部「菜单」：设置、检查更新（Gitee Releases）、打开数据目录、意见反馈、关于、退出。
+- 一键自动更新：签名校验、下载进度、自动安装与重启；按操作系统和架构选择安装包。
+- 应用图标改为橙色背景、白色「Arr」字样。
 - 全局标注 Mulan PSL v2 许可证，补齐 README / 贡献指南 / 行为准则 / Issue 与 PR 模板。
+
+### Changed
+- 左下角「菜单」改为从按钮正上方弹出。
+- 左上角品牌图标与 AgglsnRR 字样移到左下角，合并为应用菜单点击入口。
+
+### Fixed
+- 修复 Gitee 自动生成的源码附件缺少 `size` 字段时，检查更新解析整个 Releases 响应失败的问题。
 
 ## [0.1.0] - 2026-11-28
 
@@ -32,5 +41,6 @@
 - 跨章页码连续、双页对开奇偶页定位。
 - 章节标题在标题样式较弱的书中被正文反超 —— 按目录文字定位标题并兜底放大加粗，仅对「我的格式」生效。
 
-[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.0...main
+[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.1...main
+[0.1.1]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.1
 [0.1.0]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.0

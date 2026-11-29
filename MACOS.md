@@ -13,7 +13,7 @@ dmg 要用 `hdiutil`、发布要过 `codesign` —— 这三样只有 macOS 上�
 |---|---|
 | 就在这台 Mac 上 | `bash scripts/build-mac.sh` |
 | 不想装环境 | 推到 GitHub，在 Actions 页面点一下「macOS 打包」（见 `.github/workflows/macos.yml`） |
-| 自己来 | `npm ci && npm run tauri build` |
+| 自己来 | `npm ci && npm run build:update` |
 
 ## 改了什么
 

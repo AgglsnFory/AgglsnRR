@@ -212,7 +212,17 @@ export interface UpdateInfo {
   assetName: string | null
   /** 安装包字节数 */
   assetSize: number | null
+  /** true = 可在应用内一键更新；false = 只能下载安装包手动更新 */
+  autoUpdate: boolean
 }
+
+/** 一键更新进度事件（后端 update.rs 的 UpdateProgress）。 */
+export type UpdateProgress =
+  | { event: 'started' }
+  | { event: 'progress'; downloaded: number; contentLength: number | null }
+  | { event: 'downloadFinished' }
+  | { event: 'installing' }
+  | { event: 'installed' }
 
 /** Calibre 探测结果，设置页用它说明「转换引擎到底有没有装好」。 */
 export interface ConverterStatus {
@@ -448,6 +458,8 @@ export const api = {
    * 网络失败或仓库私有时 reject —— 前端据此降级成「打开 releases 页」。
    */
   checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  /** 下载、校验并安装更新，完成后重启应用 */
+  installAutoUpdate: () => invoke<void>('install_auto_update'),
   /** 书库数据目录绝对路径（菜单「打开数据目录」用） */
   appDataDir: () => invoke<string>('app_data_dir'),
   /** 用系统文件管理器打开一个目录/文件 */
