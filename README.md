@@ -91,3 +91,5 @@ src-tauri/           Rust 后端
 - 项目主页：<https://gitee.com/youngfuyi/agglsnread>
 
 想参与贡献？请先读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+
+![输入图片说明](pictures/Arr01.webp)![输入图片说明](pictures/Arr02.webp)![输入图片说明](pictures/Arr03.webp)![输入图片说明](pictures/Arr04.webp)![输入图片说明](pictures/Arr06.webp)![输入图片说明](pictures/Arr07.webp)![输入图片说明](pictures/Arr08.webp)![输入图片说明](pictures/Arr09.webp)![输入图片说明](pictures/Arr10.webp)
