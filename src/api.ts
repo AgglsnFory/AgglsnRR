@@ -367,6 +367,12 @@ export const api = {
   deleteBookmark: (bookmarkId: number) => invoke<void>('delete_bookmark', { bookmarkId }),
   getSettings: () => invoke<Record<string, string>>('get_settings'),
   setSetting: (key: string, value: string) => invoke<void>('set_setting', { key, value }),
+  /** SQLite 在线备份（含 WAL），不是裸拷贝文件。返回实际写出的文件路径。 */
+  backupLibrary: (path: string) => invoke<string>('backup_library', { path }),
+  /** 冷启动由「文件关联 / 拖入」攒下的路径，只在挂载时取一次。 */
+  drainOpenFiles: () => invoke<string[]>('drain_open_files'),
+  /** 设置页「恢复默认窗口大小」：删掉记忆并当场把窗口摆回 1280×840。 */
+  resetWindowBounds: () => invoke<string>('reset_window_bounds'),
 
   // ---- 窗口与实例 ----
   /**

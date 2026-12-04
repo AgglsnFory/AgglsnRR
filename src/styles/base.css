@@ -1,0 +1,388 @@
+/* ==========================================================================
+   书架 · 视觉系统
+   参照 macOS「图书」(Apple Books)：
+     浅灰侧栏/标题栏 + 纯白内容区 + 系统蓝强调色
+     阅读态 = 深色桌面 + 居中纸张 + 中缝书脊 + 双页对开
+     阅读区配色由 cssVar 从本文件读取 —— 本文件是配色的**唯一来源**，改这里即全局生效。
+   ========================================================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---------- 主题令牌 ----------
+   每个主题给出完整一套：外壳（rail/bg/surface/…）+ 阅读面（desk/paper/spine/投影）
+   + 标题栏。新增主题照抄这四组即可。 */
+
+[data-theme='light'] {
+  --rail: #f2f2f4;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --group-bg: #ffffff;
+  --seg-bg: rgba(120, 120, 128, 0.12);
+  --thumb: #ffffff;
+  --fg: #1d1d1f;
+  --fg-muted: #6e6e73;
+  --fg-faint: #8e8e93;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --hover: rgba(0, 0, 0, 0.045);
+  --active: rgba(0, 0, 0, 0.08);
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  /* 危险色（删除类操作）。**跟着主题走而不是写死一个红** ——
+     同一个 #ff3b30 在米色纸上够看，在灰纸（#383838）上只有 3.4:1，
+     当按钮文字就糊了。五个主题各给一支对得上自己底色的红。 */
+  --danger: #d70015;
+  --danger-soft: rgba(215, 0, 21, 0.1);
+  --on-accent: #ffffff;
+  --titlebar-bg: #f2f2f4;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.09), 0 6px 14px rgba(0, 0, 0, 0.08);
+  --cover-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.13), 0 16px 30px rgba(0, 0, 0, 0.15);
+  --cover-hairline: rgba(0, 0, 0, 0.1);
+  /* 「生成封面」用的明度斜坡（没有真封面的书）。色相由书名算出来，行内给 --ph-h；
+     这里是各主题自己的明暗刻度，所以五个主题下生成的封面都成立。 */
+  --ph-s: 30%;
+  --ph-l1: 96%;
+  --ph-l2: 89%;
+  --ph-fg-l: 25%;
+  --ph-spine-s: 46%;
+  --ph-spine-l: 50%;
+  --chrome-bg: rgba(255, 255, 255, 0.76);
+  --reader-bg: #ffffff;
+  --reader-fg: #1d1d1f;
+  --reader-desk: #ececed;
+  --spine-ink: rgba(0, 0, 0, 0.055);
+  /* 装订线要贯穿整张纸，浓度就得跟另外两个亮色主题（米色 / 绿色）对齐到 0.1 ——
+     7.5% 在日间纸色上基本看不出「接上了没有」，那贯穿就白做了。 */
+  --spine-line: rgba(0, 0, 0, 0.1);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 18px 44px rgba(0, 0, 0, 0.16);
+  --scroll-thumb: rgba(0, 0, 0, 0.18);
+  --scroll-thumb-hover: rgba(0, 0, 0, 0.3);
+  --toast-bg: rgba(28, 28, 30, 0.92);
+  --toast-fg: #ffffff;
+}
+
+[data-theme='dark'] {
+  --rail: #1c1c1e;
+  --bg: #1c1c1e;
+  --surface: #2c2c2e;
+  --group-bg: #2c2c2e;
+  --seg-bg: rgba(120, 120, 128, 0.26);
+  --thumb: #636366;
+  --fg: #f2f2f7;
+  --fg-muted: #9e9ea4;
+  --fg-faint: #7c7c82;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.1);
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.22);
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.18);
+  --on-accent: #ffffff;
+  --titlebar-bg: #1c1c1e;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.36);
+  --cover-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.55), 0 18px 34px rgba(0, 0, 0, 0.5);
+  --cover-hairline: rgba(255, 255, 255, 0.14);
+  /* 暗底上色相压到 18%，只留一点"这是哪本书"的暗示 —— 高了就像贴纸 */
+  --ph-s: 18%;
+  --ph-l1: 25%;
+  --ph-l2: 18%;
+  --ph-fg-l: 88%;
+  --ph-spine-s: 32%;
+  --ph-spine-l: 42%;
+  --chrome-bg: rgba(28, 28, 30, 0.74);
+  --reader-bg: #16181c;
+  --reader-fg: #d9d7d2;
+  --reader-desk: #0c0d0f;
+  --spine-ink: rgba(0, 0, 0, 0.42);
+  /* 中缝的装订线**始终比纸色暗** —— 中缝是纸在中间卷下去，只会挡光不会发光。
+     这里原来是 rgba(255,255,255,0.05)（深纸上的一道**亮线**），方向反了；
+     换成黑色 45% 后叠在 #16181c 上约 #0c0d0f，对比纸 1.09:1，看得见且是暗的。 */
+  --spine-line: rgba(0, 0, 0, 0.45);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 20px 46px rgba(0, 0, 0, 0.5);
+  --scroll-thumb: rgba(255, 255, 255, 0.22);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.36);
+  --toast-bg: rgba(58, 58, 60, 0.94);
+  --toast-fg: #ffffff;
+}
+
+/* 石墨：深灰纸 + 柔和的亮字。
+   纸 #3b3b3b 配字 #b8b8b8 = 5.65:1，过 AA 但**故意**不到 AAA ——
+   深灰纸配纯白（`suggestInk` 的自动选择）在暗环境里对比过冲，久读发刺。 */
+[data-theme='graphite'] {
+  --rail: #292929;
+  --bg: #292929;
+  --surface: #383838;
+  --group-bg: #383838;
+  --seg-bg: rgba(160, 160, 160, 0.2);
+  --thumb: #6b6b6b;
+  --fg: #ececec;
+  --fg-muted: #a9a9a9;
+  --fg-faint: #8b8b8b;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.1);
+  /* 强调色 = 白/黑主题里那颗蓝、石墨里原本那支灰「对应的位置」
+     （开关打开时那条轨道、按钮底色、选中项外环……）：
+     2026-10-06 由灰 #b8b8b8 换成墨绿 #48683B（主人指定）。
+     石墨要的仍是"通篇中性"，只是让"亮起来的地方"带一点绿 —— 不再用中性灰。
+     ⚠️ 与灰版最大的不同是**明暗翻了面**：灰是亮色、墨绿是深色，
+     所以 --on-accent 必须从深字（#1f1f1f）翻成浅字，否则按钮上的字掉到 2.6:1 读不清。
+     墨绿对深灰底（纸 / 抽屉）只有 1.85~1.9:1 —— 做底色与轨道够用（读的是"亮起来了"），
+     但**不能拿它当文字色**直接压在深底上（原本灰版能当字色，绿版不行）。 */
+  --accent: #48683B;
+  --accent-soft: rgba(72, 104, 59, 0.22);
+  /* 墨绿当**文字色**压在深灰底上只有 1.9:1（原来那支亮灰是 5.9:1），
+     所以凡是「用强调色当字色」的地方（顶栏选中按钮、侧栏操作、图标按钮、
+     朗读按钮、搜索命中词、标签 chip、统计脚注……）改读这个 --accent-ink。
+     它 = 与原来那支灰**同亮度**、只把色相换成绿（≈ HSL 100°/25%/68%）：
+     对抽屉 6.0:1、对侧栏 7.5:1 —— 与换色前一样清楚。
+     其余主题不定义它，`var(--accent-ink, var(--accent))` 原样回落到强调色。 */
+  --accent-ink: #a7c299;
+  /* 危险色**不跟着强调色走**：强调色换成墨绿是审美选择，
+     但「删除」必须一眼看出是危险的，所以留红，只是提亮到 4.5:1（灰底 #383838）。 */
+  --danger: #ff7a6e;
+  --danger-soft: rgba(255, 122, 110, 0.18);
+  --on-accent: #f2f7ee;
+  --titlebar-bg: #292929;
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 18px rgba(0, 0, 0, 0.32);
+  --cover-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.5), 0 18px 34px rgba(0, 0, 0, 0.44);
+  --cover-hairline: rgba(255, 255, 255, 0.14);
+  /* 石墨主题要的就是"通篇中性灰"，色相几乎抽干，只留 7% 一点温度差 */
+  --ph-s: 7%;
+  --ph-l1: 30%;
+  --ph-l2: 23%;
+  --ph-fg-l: 86%;
+  --ph-spine-s: 9%;
+  --ph-spine-l: 46%;
+  --chrome-bg: rgba(41, 41, 41, 0.76);
+  --reader-bg: #3b3b3b;
+  --reader-fg: #b8b8b8;
+  /* 桌面比纸暗一档，纸才浮得起来 */
+  --reader-desk: #1c1c1c;
+  /* 中缝的柔光与装订线**始终比纸暗**（见 palette.spineTone）：
+     叠在 #3b3b3b 上分别是 #333333 / #2e2e2e，对纸 1.13:1 / 1.21:1 ——
+     深纸上的中缝本来就该 barely there，但必须还是**暗**的。 */
+  --spine-ink: rgba(0, 0, 0, 0.14);
+  --spine-line: rgba(0, 0, 0, 0.22);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 20px 46px rgba(0, 0, 0, 0.46);
+  --scroll-thumb: rgba(255, 255, 255, 0.24);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.38);
+  --toast-bg: rgba(60, 60, 60, 0.94);
+  --toast-fg: #ffffff;
+  /* 阅读区那三个画在纸上的强调色显式给出（跟着上面的灰走）。
+     veil 是**实色**（不是半透明）：纸是深灰，写死 9% 只压出 1.15:1 ——
+     数值上变了、眼睛看不出来，正是之前被指「没改到位」的那个坑。
+     #4f4f4f = veilColor(#3b3b3b, #b8b8b8)，对纸 1.368:1 ——
+     与换色前的 #405162（1.372:1）浓度**一致**，变的只有色相：冷蓝调 → 中性灰。
+     -soft 是极淡档（veilColor(..., VEIL_SOFT_TARGET)），#454545 对纸 1.168:1。
+     ⚠️ 目前**没有使用者** —— 它原本给「翻页热区那条极淡的整条打底」，那层已被
+     去掉（主人不要整条发光，见下面 tap-zone 的注释）。值特意留着：形状还在来回调，
+     要加回那一层时不必再算一遍。
+     ——只有 graphite 显式给了这两个变量，其余内置主题走 CSS 里的 color-mix 兜底。 */
+  --reader-accent: #b8b8b8;
+  --reader-accent-soft: rgba(184, 184, 184, 0.2);
+  --reader-accent-veil: #4f4f4f;
+  --reader-accent-veil-soft: #454545;
+}
+
+[data-theme='sepia'] {
+  --rail: #ece1c9;
+  --bg: #f7f1e3;
+  --surface: #fdf8ee;
+  --group-bg: #fdf8ee;
+  --seg-bg: rgba(74, 63, 53, 0.1);
+  --thumb: #fffdf7;
+  --fg: #4a3f35;
+  --fg-muted: #857666;
+  --fg-faint: #a89a85;
+  --border: rgba(74, 63, 53, 0.14);
+  --border-strong: rgba(74, 63, 53, 0.26);
+  --hover: rgba(74, 63, 53, 0.06);
+  --active: rgba(74, 63, 53, 0.11);
+  --accent: #b3651f;
+  --accent-soft: rgba(179, 101, 31, 0.14);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.1);
+  --on-accent: #fffaf3;
+  --titlebar-bg: #ece1c9;
+  --cover-shadow: 0 1px 2px rgba(74, 63, 53, 0.16), 0 6px 14px rgba(74, 63, 53, 0.13);
+  --cover-shadow-hover: 0 2px 6px rgba(74, 63, 53, 0.2), 0 16px 30px rgba(74, 63, 53, 0.2);
+  --cover-hairline: rgba(74, 63, 53, 0.16);
+  --ph-s: 28%;
+  --ph-l1: 95%;
+  --ph-l2: 87%;
+  --ph-fg-l: 27%;
+  --ph-spine-s: 40%;
+  --ph-spine-l: 47%;
+  --chrome-bg: rgba(247, 241, 227, 0.8);
+  --reader-bg: #f4ecd8;
+  --reader-fg: #4a3f35;
+  --reader-desk: #e0d3b6;
+  --spine-ink: rgba(74, 63, 53, 0.07);
+  --spine-line: rgba(74, 63, 53, 0.1);
+  --page-shadow: 0 1px 2px rgba(74, 63, 53, 0.16), 0 18px 44px rgba(74, 63, 53, 0.2);
+  --scroll-thumb: rgba(74, 63, 53, 0.2);
+  --scroll-thumb-hover: rgba(74, 63, 53, 0.32);
+  --toast-bg: rgba(58, 47, 38, 0.93);
+  --toast-fg: #fdf8ee;
+}
+
+[data-theme='green'] {
+  --rail: #cfdfc6;
+  --bg: #e5edde;
+  --surface: #eff5e9;
+  --group-bg: #eff5e9;
+  --seg-bg: rgba(47, 59, 43, 0.1);
+  --thumb: #f9fcf6;
+  --fg: #2f3b2b;
+  --fg-muted: #61705a;
+  --fg-faint: #8b9983;
+  --border: rgba(47, 59, 43, 0.14);
+  --border-strong: rgba(47, 59, 43, 0.26);
+  --hover: rgba(47, 59, 43, 0.06);
+  --active: rgba(47, 59, 43, 0.11);
+  --accent: #3f7a2e;
+  --accent-soft: rgba(63, 122, 46, 0.14);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.1);
+  --on-accent: #f7fbf4;
+  --titlebar-bg: #cfdfc6;
+  --cover-shadow: 0 1px 2px rgba(47, 59, 43, 0.16), 0 6px 14px rgba(47, 59, 43, 0.13);
+  --cover-shadow-hover: 0 2px 6px rgba(47, 59, 43, 0.2), 0 16px 30px rgba(47, 59, 43, 0.2);
+  --cover-hairline: rgba(47, 59, 43, 0.16);
+  --ph-s: 24%;
+  --ph-l1: 95%;
+  --ph-l2: 88%;
+  --ph-fg-l: 25%;
+  --ph-spine-s: 34%;
+  --ph-spine-l: 44%;
+  --chrome-bg: rgba(229, 237, 222, 0.8);
+  --reader-bg: #dfead9;
+  --reader-fg: #33402f;
+  --reader-desk: #ccdac3;
+  --spine-ink: rgba(47, 59, 43, 0.07);
+  --spine-line: rgba(47, 59, 43, 0.1);
+  --page-shadow: 0 1px 2px rgba(47, 59, 43, 0.16), 0 18px 44px rgba(47, 59, 43, 0.2);
+  --scroll-thumb: rgba(47, 59, 43, 0.2);
+  --scroll-thumb-hover: rgba(47, 59, 43, 0.32);
+  --toast-bg: rgba(42, 54, 38, 0.93);
+  --toast-fg: #f2f8ee;
+}
+
+/* ---------- 高亮块的透明度与混合模式 ----------
+   foliate 的 Overlayer 画的每一块高亮都读这两个变量（overlayer.js:184-185），
+   而那个 SVG 是它用**宿主**的 document 建的、挂在 paginator 的 shadow root 里 ——
+   所以变量写在这里，注进书页 iframe 是没用的。
+   （自定义配色时由 palette.ts 的 readerColorVars 内联覆盖，那份跟着纸色算。）
+
+   混合模式必须跟着纸的明暗翻面：浅纸用 multiply 像荧光笔、字仍然清楚；
+   深纸用 multiply 会压成一块墨，得换 screen 才看得见字。
+   下面只给浅色主题一份兜底（light / sepia / green 共用），深色的两个单独覆盖。
+
+   `--speech-mark` 是**朗读跟读**那一块高亮的颜色（跟着念到的段落走）。
+   为什么单独给一个令牌而不是复用批注色：它是"临时跟随"的东西，不该和用户
+   自己划的高亮混成同一种视觉语言 —— 所以挑了紫色，跟四种荧光笔色（黄/绿/蓝/粉）
+   一望即分。同样按纸的明暗分两份，理由同上。 */
+:root {
+  --overlayer-highlight-opacity: 0.42;
+  --overlayer-highlight-blend-mode: multiply;
+  --speech-mark: rgba(124, 94, 240, 0.6);
+}
+
+[data-theme='dark'],
+[data-theme='graphite'] {
+  --overlayer-highlight-opacity: 0.3;
+  --overlayer-highlight-blend-mode: screen;
+  /* 深纸上走 screen，颜色会被提亮，所以底色本身取暗一点的那个紫 */
+  --speech-mark: rgba(140, 126, 232, 0.7);
+}
+
+/* ---------- 基础控件 ---------- */
+
+button {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+.shell {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  /* 窗口最外圈的统一描边，四边都要有。
+     背景：tauri.conf.json 是 decorations:false + shadow:true —— 无边框窗口，
+     窗口那圈线由 Windows（DWM）自己画，实测只有左、右、下可见，**顶部缺一条**。
+     那三条不是我们的 CSS（整个样式表里没有任何单边 border，也没有作用于
+     .shell / .app 的 border / box-shadow / outline），所以没法靠改样式补齐，
+     只能自己接管整圈：这里画一圈，四边绝对一致，颜色随主题走。
+     全局是 border-box，加边框不会把布局撑大。 */
+  border: 1px solid var(--border-strong);
+}
+
+.app {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+

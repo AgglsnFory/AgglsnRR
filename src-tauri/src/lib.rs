@@ -8,12 +8,14 @@ mod extract;
 mod instance;
 mod markup;
 mod mobi;
+mod open_files;
 mod scanner;
 mod search;
 mod sync;
 mod text;
 mod tts;
 mod update;
+mod window_state;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -817,6 +819,49 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()
     db::set_setting(&conn, &key, &value).map_err(err)
 }
 
+/// 备份书库（V-43）。
+///
+/// ⚠️ 必须用 SQLite 的在线备份 API，**不能 copy `library.db` 文件本身**：
+/// 这个库开着 WAL，写入还留在 `library.db-wal` 里，裸拷贝拿到的是半截数据
+/// （备份能打开，但少最近几条书签/进度 —— 恰恰是用户最想保住的东西）。
+/// `Connection::backup` 会把 WAL 里的内容一起并进目标文件。
+#[tauri::command(async)]
+fn backup_library(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> Res<String> {
+    let src = data_dir(&app).join("library.db");
+    if !src.is_file() {
+        return Err(format!("找不到书库文件：{}", src.display()));
+    }
+    let dst = Path::new(&path);
+    if dst.is_dir() {
+        return Err("备份位置是个文件夹，请选一个文件名".to_string());
+    }
+    {
+        let conn = db_lock(&state)?;
+        conn.backup(rusqlite::DatabaseName::Main, dst, None)
+            .map_err(|e| format!("备份失败：{e}"))?;
+    }
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+/// 取走冷启动/文件关联攒下的文件路径（见 `open_files.rs`）。
+#[tauri::command(async)]
+fn drain_open_files(app: tauri::AppHandle) -> Vec<String> {
+    let Some(pending) = app.try_state::<open_files::PendingOpenFiles>() else {
+        return Vec::new();
+    };
+    let mut guard = pending.0.lock().unwrap_or_else(|p| p.into_inner());
+    guard.drain(..).collect()
+}
+
+/// 设置页「恢复默认窗口大小」（V-41）。
+#[tauri::command(async)]
+fn reset_window_bounds(
+    app: tauri::AppHandle,
+    tracker: State<'_, window_state::Tracker>,
+) -> Res<String> {
+    tracker.reset(&app)
+}
+
 /// 检查更新：优先走签名的一键更新，release 没有 latest.json 时回退到安装包下载。
 /// 网络失败或仓库私有时返回 Err，前端降级成「打开 releases 页」。
 #[tauri::command(async)]
@@ -1430,7 +1475,7 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -1516,6 +1561,13 @@ pub fn run() {
                 dict_dir,
             });
 
+            // 窗口几何与「拖进来/双击打开的文件」都是内存里的状态，
+            // 不塞进 AppState —— 前者要被 command 拿、后者要被事件闭包持有，
+            // 分开 manage 可以避免给数据库那把 Mutex 添无关的竞争。
+            let tracker = window_state::Tracker::new(&dir);
+            app.manage(tracker.clone());
+            app.manage(open_files::PendingOpenFiles(Mutex::new(Vec::new())));
+
             // 关掉多开之后，第二次启动不该「点了没反应」：把已经开着的那份拎到前台，
             // 自己退出。找不到那份窗口（它正好在关）就照常启动 —— 宁可多开一个，
             // 也别让用户对着一个不出现的程序发愣。
@@ -1526,7 +1578,28 @@ pub fn run() {
             // 窗口在配置里是 visible:false，走到这里才显出来。
             // 为的是上面那条退出路径完全不闪窗：否则「关掉多开」时每次误启动
             // 都会先画一帧白窗口再消失，看着像崩溃。
+            // 必须在 show() 之前恢复，否则用户会看见窗口先按 1280×840 画一帧再跳
+            tracker.begin(app.handle());
+
+            // Windows/Linux 的文件关联走 argv；macOS 走 run() 里的 RunEvent::Opened
+            #[cfg(any(windows, target_os = "linux"))]
+            open_files::queue_from_args(app.handle());
+
             if let Some(win) = app.get_webview_window("main") {
+                // 拖放走 Rust 侧事件：WKWebView 的 HTML5 拖放在 macOS 上不可靠
+                let app_handle = app.handle().clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
+                        paths, ..
+                    }) = event
+                    {
+                        let paths: Vec<String> = paths
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect();
+                        open_files::queue(&app_handle, paths);
+                    }
+                });
                 let _ = win.show();
             }
             Ok(())
@@ -1557,6 +1630,9 @@ pub fn run() {
             set_setting,
             check_update,
             install_auto_update,
+            backup_library,
+            drain_open_files,
+            reset_window_bounds,
             app_data_dir,
             reveal_path,
             startup_book,
@@ -1594,20 +1670,28 @@ pub fn run() {
             sync_status,
             sync_run,
         ])
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| {
-            // ⚠️ 这里原来只有一句 `.expect("error while running tauri application")`。
-            //
-            // 配合 `main.rs` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
-            // —— release 版**没有控制台**，panic 信息谁也看不见，
-            // 用户只看到「双击了、窗口闪一下就没了」，连发生了什么都不知道。
-            //
-            // 所以启动失败必须**弹窗告诉用户**，尤其是数据目录建不出来这种
-            // 「你的书库该放哪」的问题。
-            let msg = format!("AgglsnRR 启动失败：\n\n{e}");
-            eprintln!("{msg}");
-            show_startup_error(&msg);
-        });
+        // 用 build + run 而不是一步到位的 run(generate_context!())：
+        // macOS 的文件关联事件（RunEvent::Opened）只能在 run 的回调里拿到，
+        // 见 open_files.rs。冷启动那一下也要在这里转给前端的待处理队列。
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| startup_failure(&e));
+
+    app.run(|app, event| {
+        open_files::on_run_event(app, &event);
+    });
+}
+
+/// 启动失败必须**弹窗**告诉用户。
+///
+/// 配合 `main.rs` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+/// —— release 版没有控制台，panic 信息谁也看不见，
+/// 用户只看到「双击了、窗口闪一下就没了」，连发生了什么都不知道。
+/// 尤其是数据目录建不出来这种「书库该放哪」的问题。
+fn startup_failure<E: std::fmt::Display>(e: E) -> ! {
+    let msg = format!("AgglsnRR 启动失败：\n\n{e}");
+    eprintln!("{msg}");
+    show_startup_error(&msg);
+    std::process::exit(1);
 }
 
 /// 启动失败时把原因告诉用户。

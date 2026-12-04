@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AgglsnRR",
   "mainBinaryName": "AgglsnRR",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "com.agglsn.bookshelf",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -39,6 +39,38 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["epub", "mobi", "azw3", "azw", "prc", "fb2"],
+        "name": "AgglsnRR 电子书",
+        "description": "用 AgglsnRR 打开电子书",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["pdf"],
+        "name": "AgglsnRR PDF",
+        "description": "用 AgglsnRR 打开 PDF",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["txt", "md", "markdown", "html", "htm"],
+        "name": "AgglsnRR 纯文本",
+        "description": "用 AgglsnRR 打开文本文件",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["cbz", "cbr"],
+        "name": "AgglsnRR 漫画",
+        "description": "用 AgglsnRR 打开漫画",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["doc", "docx", "rtf", "odt", "chm", "lit"],
+        "name": "AgglsnRR 待转换文档",
+        "description": "用 AgglsnRR 打开并转换文档",
+        "role": "Viewer"
+      }
     ]
   },
   "plugins": {

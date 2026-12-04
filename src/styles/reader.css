@@ -1,0 +1,1369 @@
+/* ---------- 阅读器 ----------
+   三段式：标题栏（桌面色）→ 桌面 → 居中的纸张 → 纸张里的正文。
+   纸张尺寸由 bookFrame.ts 算出，EPUB / TXT / PDF 共用同一份几何。 */
+
+.reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* 全屏阅读：纸张就是整扇窗，底色也用纸色 —— 万一有半像素的缝也看不出来 */
+  background: var(--reader-bg);
+  color: var(--reader-fg);
+}
+
+.reader-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.book-area {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  /* 全屏：上下左右都不留书桌边，纸张铺满整扇窗 */
+  padding: 0;
+}
+
+/* 纸张：铺满整扇窗，所以既没有圆角也没有投影 ——
+   一张贴满窗口的纸再切圆角会很怪。
+   overflow:hidden 兼两个职责：裁掉分栏溢出的列，以及裁掉翻页时飞出纸面的那张纸 */
+.book-frame {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  background: var(--reader-bg);
+  overflow: hidden;
+}
+
+/* ---------- 翻页：横向滑动 ----------
+   PageMirror 把「当前这一幅」抄一份铺在原位，然后整幅滑出；
+   新的一幅是随着它让开的空间**露**出来的 —— 底下的 iframe 一动不动，
+   动的只有盖在上面这一层（所以不叫"新内容滑进来"，是"旧内容滑走"）。
+
+   换页仍发生在 t=0（go() 与盖纸同一帧），于是全程：
+   露出来的永远是新的、滑走的永远是旧的 —— 不存在"空白页"的窗口。
+
+   原 3D 版的 perspective 一并去掉：那层透视会把正文也推进合成层、
+   有让字发虚的风险，而平动根本不需要它。
+
+   几何：封面 = **整张纸**（`inset: 0`），所以双页时两页一起滑 ——
+   早先只盖住被翻的那半页，另半页就挡不住、在 t=0 抢先换新，看着像"只有一页在动"。 */
+
+.flip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  pointer-events: none;
+  /* translateZ(0)：**常驻**提升为合成层。
+     早先是翻页那一刻才挂 `will-change` —— 那次提升正好落在点击那一帧，
+     裁切要等一帧才生效，漏出纸右边紧邻的那一列（见 .flip-page 与 pageMirror）。
+     常驻之后点击时**没有任何提升动作**，那条缝就没了。
+     代价可以接受：复印件现在自己只有一页纸那么大，这一层的显存就是一张纸。
+     `contain: paint` 顺手把裁切固定在这一层里，不再随祖先层变。 */
+  transform: translateX(0) translateZ(0);
+  contain: paint;
+  /* 复印件**里面的内容**比纸宽得多（整条分栏，靠 html 上的 translate 挪进来），
+     所以这一层必须裁到纸面上 */
+  overflow: hidden;
+  /* 滑走那一页的底色 —— 比纸色**偏一点**（亮纸偏暗、深纸偏亮，见下面 --flip-sheen），
+     偏出来的那一头落在**最后离场的那条边**上。
+     为什么要有这一笔：纸的底色与底下那页**完全一样**，平动起来是看不见的，
+     眼睛只看到"旧字往一边走、新字从另一边冒出来"，那一下就像闪了一下。
+     给滑走的那张纸一点自己的亮度，边界就出来了，整页（连背景）在滑这件事才看得见。
+
+     ⚠️ **起手一点都不许亮**（主人 2026-09-28：「一开始不要亮，要跟原背景一样，
+     到了差不多要滑出去的时候才亮」）—— 所以这里只定义**颜色**，
+     "什么时候看得见"交给 `.flip-front` 那条 `background-size` 动画：
+     尺寸 0 时这一层压根不存在，露出来的是纯纸色；然后随滑动**均匀长出来**，
+     档位 0 / 50% / 90% 见下面的 `flip-sheen-grow`（2026-09-29 由主人定，
+     起跑线从原来的"路程 2/3"提前到"起滑那一刻"—— 理由写在那条注释里）。
+
+     ⚠️⚠️ 混合的对象是**正文色**，不是 `#fff`（2026-09-29 改，原来是 `#fff`）。
+     原来是"往白偏"—— 默认主题 `light` 的纸色就是**纯白** `#ffffff`，
+     `color-mix(#fff 90%, #fff)` 还是 `#fff`：那条提亮动画在默认主题上
+     **一个像素都不动**，纸上根本看不出"有一张纸在滑"。
+     各主题实测（纸色 → 纸的面，亮度差）：
+        light    #ffffff → #e4e4e4  (27.0)   ← 原来 0.0，整个是死的
+        dark     #16181c → #2d2f32  (22.9)
+        graphite #3b3b3b → #4a4a4a  (15.0)
+        sepia    #f4ecd8 → #e0d7c4  (20.7)   ← 原来 1.9，基本看不出
+        green    #dfead9 → #cad6c5  (20.2)   ← 原来 2.4，基本看不出
+     正文色天然是"离纸色最远的那一头"：亮纸上它偏暗（纸的面**变暗** = 一张翘起来的纸
+     挡住了光），深纸上它偏亮（纸的面**变亮** = 纸面被光照到）。所以五套主题
+     连同自定义纸色全都成立，而且一个 hex 都不用写。 */
+  --flip-sheen: color-mix(in srgb, var(--reader-bg) 88%, var(--reader-fg));
+}
+
+/* ⚠️ 这里**不要**再挂 `will-change: transform`（2026-09-28 删掉）。
+   它只在翻页那一刻提升合成层，而那一刻正是点击那一帧 —— 提升动作本身会让
+   裁切晚一帧生效，纸右边就漏出紧邻的那一列。改成 .flip 常驻 translateZ(0)
+   （见上面那条注释），点击时不再有任何提升动作。 */
+
+/* 复印件槽位：与纸同框。PageMirror 每次翻页前按它的矩形算出复印件的位置，
+   所以这里除了 `overflow` 之外不需要任何处理。
+   （iframe 那条路线的复印件还额外**只有这块盒子那么大**，整条分栏靠 `<html>` 上的
+   translate 挪进来；节点那条路线的复印件就是源节点本身那么大 —— 两条都由 JS 给尺寸。） */
+.flip-page {
+  position: absolute;
+  inset: 0;
+  /* 兜底再裁一层：即使 .flip 那一层的裁切出了意外，也漏不出这块盒子 */
+  overflow: hidden;
+  contain: paint;
+}
+
+/* 两份复印件（foliate 的 iframe、TXT/PDF/漫画 的克隆节点）共用这一条。
+   ⚠️ 这里**只能写"摆位"，不能写 display**。
+   节点路线的复印件是**克隆出来的源节点本身**，自带它原来的 display ——
+   `.pdf-spread` 与 `.comic-spread` 都是 flex、`.txt-clip` 是块。
+   在这儿写死 `display: block` 会把它们的分栏与居中一起打散（选择器比它们各自那条
+   类规则更具体，写了就一定生效）。 */
+.flip-page > .page-mirror {
+  position: absolute;
+  /* left/top/width/height 全由 PageMirror 注入 */
+}
+
+/* iframe 那条路线才需要的两句：iframe 默认 inline、默认带 2px 边框，
+   不摆平的话整条分栏会被挤窄。 */
+.flip-page > iframe.page-mirror {
+  display: block;
+  border: 0;
+}
+
+/* 滑动方向：next 的整幅向**左**退场，新的一幅自右缘露出来；prev 镜像过来。
+   100% = 纸自己的宽度（双页时含左右两半），所以两个方向都是"整幅走完"。 */
+.flip[data-dir='next'] {
+  --flip-shift: -100%;
+}
+
+.flip[data-dir='prev'] {
+  --flip-shift: 100%;
+}
+
+/* 一段滑完。曲线由**设置里那两个旋钮**算出来，ReaderView 以 `--flip-ease` 注入
+   （映射与理由见 src/flipEase.ts），所以这里写的只是一个兜底值 —— 它对应
+   "起手 70 / 收尾 45"那一档：起手斜率 3.64（平均速度的 3.6 倍），最后 5% 的路程
+   要花掉 40% 的时间。曲线收在 **0 斜率**（y2 = 1，水平落地）——
+   起手利落、越接近到位越慢，最后那截"慢慢滑进去"。
+   时长由 ReaderView 注入，必须与 FLIP_MS 一致（这里的 340ms 只是兜底）。
+
+   提亮不在这里 —— 它挂在 `.flip-front` 的 `flip-sheen-grow` 上（见下）。
+   ⚠️ 它**不跟这根曲线**：曲线管位移，提亮管"纸显形了多少"，用的是**匀速**
+   （0 / 50% / 90% 三档），只共用 `--flip-sheen-ms` 这个时长，因而两段同帧起跑。
+   2026-09-29 之前是按这根曲线反推起跑时刻的，那套已经拆掉，理由见那条注释。 */
+.flip[data-phase='1'] {
+  transform: translateX(var(--flip-shift)) translateZ(0);
+  transition: transform var(--flip-ms, 340ms)
+    var(--flip-ease, cubic-bezier(0.22, 0.8, 0.391, 1));
+}
+
+/* ⚠️ 这里**本来有一条「帘子」**：`.flip[data-idle='false'] .flip-face` 上挂
+   `flip-veil-in`，让纸以 opacity 0 出场、40ms 淡到不透明，换页也一并推迟到
+   帘子盖实之后。2026-09-29 **整条删掉**了。
+   它成立的前提是"纸一开始是空的，得靠一片不透明的色去盖住换页"。
+   而纸现在**就是当前页的复印件**（见 ReaderView 的 turn()），一出场就带着这一页的字、
+   与底下的真页**逐点相同**，天生盖得住 —— 没有任何东西需要它"淡进来"。
+   反过来，那半透明的几十毫秒是整段动画里**唯一会露馅的窗口**：
+   底下换页的内容会从还没实下来的纸中间透出来。主人报的"闪字"正落在这段上。
+   现在纸从第一帧起就是实的，这一层没有任何"淡入"的动作，
+   也就不必再抢 `animation` 这个简写（`--flip-fade` / `FLIP_FADE` 随之删掉）。 */
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+}
+
+/* 滑走的这一层**必须完全不透明**，全程都是。
+   它挡着的是什么随时刻在变：点击那一帧底下还是**同一页**（纸是它的复印件，
+   所以画面逐点不变），而换页之后底下已经是**新页**了 —— 一透就把新页泄出来，
+   滑动就变成"内容闪一下换掉"。不透明是这条动画唯一不能让的地方。
+   正面是一块纸色：平动没有折缝、也没有"纸被自己角度挡光"，
+   原来那条贴书脊的影留着只会跟着纸一起平移，反而看出是贴图。
+
+   提亮 = **一层从"最后离场的那条边"长出来的横贯渐变**：
+   - 起手 `background-size: 0% 100%` → 这层压根不存在 = 底色与真页**一模一样**；
+   - 随滑动一路长到 100%（三档见 `flip-sheen-grow`），长出来的方向就是
+     `background-position` 顶着的那侧。
+   方向按 data-dir 分两条 —— next 整幅向左退场，偏色端在**右**（滑出的反侧）；
+   prev 镜像。gradient 的 100% 端就是"那边"，别写反。
+
+   ⚠️ 之所以用"长出来"而不是"整张一起淡入"：纸的**可见部分**是它还没出画的那一截，
+   而这一层是从那条边起长的 —— 于是"能看见的那点纸"永远落在渐变最偏色的那一头，
+   哪怕动画只走到一半，也已经看得出来这儿有一张纸。整张一起淡入就没有这个效果。 */
+.flip-front {
+  visibility: visible;
+  /* 兜底色：color-mix 认不出来时（老内核）就是这个纯色，等于回到没有渐变之前 */
+  background-color: var(--reader-bg);
+  background-image: linear-gradient(to right, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-repeat: no-repeat;
+  background-position: 100% 0;
+  background-size: 0% 100%;
+}
+
+.flip[data-dir='prev'] .flip-front {
+  background-image: linear-gradient(to left, var(--reader-bg) 0%, var(--flip-sheen) 100%);
+  background-position: 0 0;
+}
+
+/* 提亮的**时刻表**：起滑那一刻是 0（纸与页面**完全同色**，看不出这儿有一张纸），
+   滑到一半 50%，快滑出去时 90%，滑完 100%。
+   ⚠️ 2026-09-29 改的：早先是"等**路程**走到 2/3 才起跑"，那一段延迟让提亮带的
+   左边界正好落在**正文中间**，主人看到的是"字被一条变浅的边切着"
+   （原话：「滑到边缘要消失时看到文字是挨着变浅的背景边缘的」）。
+   改成从 0 起跑之后，纸的**整幅**（连同两侧没字的空白带）是一起显形的 ——
+   这才是主人要的「把当前页面连同背景一起滑走」。
+   三个档位是主人给定（0 / 50 / 90），别再"优化"回按路程反推：
+   那条路线要 `flipTimeAt(曲线, …)` 把路程换算成毫秒，ReaderView 里那套已经拆掉了。
+   ⚠️ 这条用 linear 而不是跟着位移曲线：它管的是"纸显形了多少"，匀速长出来才对；
+   跟着位移曲线会一上来就冲到底，等于没分档。
+   ⚠️ 时长由 ReaderView 注入（`--flip-sheen-ms` = FLIP_MS），**不再有 delay** ——
+   起跑线就是起滑那一帧。 */
+.flip[data-phase='1'] .flip-front {
+  animation: flip-sheen-grow var(--flip-sheen-ms, 340ms) linear both;
+}
+
+/* 0 → 50% → 90% → 100%。长的是**渐变那一块**的尺寸，而渐变一头是纸色、一头是提亮色，
+   边界处颜色连续 —— 所以看不出"长到哪儿了"这条线，只看到纸慢慢显出来。 */
+@keyframes flip-sheen-grow {
+  0% {
+    background-size: 0% 100%;
+  }
+  50% {
+    background-size: 50% 100%;
+  }
+  90% {
+    background-size: 90% 100%;
+  }
+  100% {
+    background-size: 100% 100%;
+  }
+}
+
+/* 静止：整张纸收起来。纸是常驻挂载的（复印件的容器必须稳定，见 ReaderView），
+   所以「不在翻页」这件事得靠这个属性表达。
+   ⚠️ 收的是**面**而不是 .flip 自己：visibility 可以被后代重新打开，
+   而 .flip-front 上本来就写着 visibility: visible —— 收父级会被子级顶回来。 */
+.flip[data-idle='true'] .flip-face {
+  visibility: hidden;
+}
+
+/* 中缝：左右对称的柔光 + 一条发丝线。纸张就是在中间「卷」下去的。
+   宽度由 ReaderView 按 bookFrame 的 GUTTER 注入（中缝再宽，光晕也要能盖住它） */
+.book-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--spine-w, 96px);
+  transform: translateX(-50%);
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--spine-ink) 46%,
+    var(--spine-ink) 54%,
+    transparent 100%
+  );
+}
+
+/* 中缝的装订线：**贯穿整张纸**，从纸张顶端一路到纸张底端。
+   曾经只画 5%~95%，上下各断 33px —— 在满屏的纸上看着像没接上。 */
+.book-spine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--spine-line);
+}
+
+/* 纸张里真正放内容的那块。top 由 ReaderView 注入 --page-top-pad ——
+   顶部光学补偿，见 bookFrame.opticalTopPad()。
+   ⚠️ 偏移的是这一层（foliate 宿主的父级），不是 foliate 宿主自己：
+   宿主高度一变，foliate 的 ResizeObserver 就会重排，栏高永远自洽。 */
+.reader-host {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: var(--page-top-pad, 0px);
+  overflow: hidden;
+}
+
+.reader-host > * {
+  width: 100%;
+  height: 100%;
+}
+
+.reader-fill {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.icon-btn[data-on='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+}
+
+.reader-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* 1px 发丝线（原是 3px）。已读部分跟着 height:100% 一起变，
+     不用单独改。注意非整数显示缩放（125%/150%）下浏览器可能把它
+     光栅成 1 物理像素或直接吃掉 —— 这是 1px 的固有代价，不是 bug。 */
+  height: 1px;
+  z-index: 15;
+  background: color-mix(in srgb, var(--reader-fg) 12%, transparent);
+}
+
+.reader-foot i {
+  display: block;
+  height: 100%;
+  /* 进度条是**画在纸上**的，所以用自适应强调色：自定义纸色一深一浅差异很大，
+     `#007aff` 在牛皮纸（#e8dcc4）上只有 2.96:1，糊得看不出走到哪了。
+     没有 --reader-accent（即内置主题）时原样回落，行为不变。 */
+  background: var(--reader-accent, var(--accent));
+  transition: width 0.25s ease;
+}
+
+/* 页脚那行字：**给不出页码**时才出现，显示百分比。
+   给得出页码时页码画在纸上（见下面的 .page-nos），这里整行不渲染。 */
+.reader-hint {
+  position: absolute;
+  left: 50%;
+  /* 与 `.page-nos` 用同一个底距 —— 两者是同一块地方的两个分支，
+     不该一个在窗口底、一个在纸张底（阅读态纸张是铺满窗口的）。 */
+  bottom: var(--page-foot-pad, 28px);
+  transform: translateX(-50%);
+  z-index: 16;
+  /* 跟 `.page-nos` 同步（同一块地方的两个分支），13.5px */
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+
+/* ---------- 页码 ----------
+   一页一个数字（没有「第」「/」这些字），摆在**那一页**的正中下方：
+   单页一屏就一个，对开时左右各一个。
+
+   为什么挂在纸张（.book-frame）里、而不是像百分比那样挂在窗口上：
+   数字要跟着**纸张几何**走。网格按「列」分格，左右各留 --pg-inset
+   （纸张外缘到正文的距离，即 bookFrame.outerPad），格间是 --pg-gap（中缝）——
+   于是每一格正好压在一列正文的中线上。
+   单页时正文本来就居中，数字也就居中；对开时两格各自贴到**自己那一页文字**
+   的外缘（左页齐左、右页齐右，见下面那两条规则）。
+   写百分比是不行的：版面宽度档位一收窄，纸张就不等于窗口宽，25% / 75%
+   立刻与中缝对不上，而这两个数是几何算出来的。 */
+.page-nos {
+  position: absolute;
+  left: var(--pg-inset, 0);
+  right: var(--pg-inset, 0);
+  /* 底距跟着「上下边距」走：那条边距就是正文与纸张边缘之间的空白带，
+     页码本来长在带子里（纸质书的页脚位置）。换算与封顶见 bookFrame.ts 的
+     pageNoOffset() —— 边距默认 40 时这里是 28；滑块拉到最大的 140 也只到 56，
+     页码不会跟着爬到页面中部去跟正文抢视线。
+     ⚠️ 纠正一次误判：曾以为「正文一路排到纸张底边、末行底下只剩分页余量」，
+     那只是看了 `.reader-host` 的 CSS —— 实际四个引擎都按 marginY 给正文留上下白。 */
+  bottom: var(--page-foot-pad, 28px);
+  z-index: 16;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--pg-gap, 0);
+  /* 页码要一眼看得见 —— 比最初的 11px 放大过一档，主人看过真机后又收了半号
+     （14 → 13.5px，字号滑块是整号的，这里只能写小数值）。
+     跟 `.reader-hint` 用同一个值：两者是同一块地方的两个分支
+     （给得出页码就用这里的数字，给不出才退回那个百分比）。 */
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--reader-fg) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+
+/* 对开：两格。用属性选择器而不是把列数塞进 CSS 变量再 repeat(var(--n), 1fr) ——
+   后者虽然在 Chromium/WebKit 上也能跑，但那是「变量替换进函数参数」的边缘用法，
+   不如写死一条规则来得稳。 */
+.page-nos[data-cols='2'] {
+  grid-template-columns: 1fr 1fr;
+}
+
+.page-nos > span {
+  text-align: center;
+}
+
+/* 对开时页码各自贴到**自己那一页文字**的外缘：左页齐左、右页齐右。
+   页码容器正好等于版心宽度（左右各缩进 `outerPad`、中间是 `gutter`），
+   两格各等于一页正文宽 —— 所以齐左/齐右就是对上左页正文的左边界、
+   右页正文的右边界。这也正是纸质书页脚页码的位置：版心外侧，
+   左右两只眼睛各扫自己那一边。
+   单页不在此列 —— 那时版心居中，数字跟着居中才平衡。
+
+   ⚠️ 日漫（右→左）不用在这里翻：引擎报的已经是「屏幕上从左到右」的顺序，
+   第一格永远是屏幕左边那页，齐左那条规则照用。 */
+.page-nos[data-cols='2'] > span:first-child {
+  text-align: left;
+}
+
+.page-nos[data-cols='2'] > span:last-child {
+  text-align: right;
+}
+
+/* 沉浸态（chrome off）**页码不跟着收起** —— 阅读时要一直看得见，
+   它和标题栏不是一回事（主人的要求）。
+   指引期（tour on）仍然收起：那时底部是一层引导说明的药丸（`.tour-note`，
+   同样居中贴底），与页码是同一块地方、会硬叠在一起；
+   而且它只存在几秒 —— `TOUR_MS` 到点自己退场，翻一页也提前退。 */
+.reader[data-tour='on'] .reader-hint,
+.reader[data-tour='on'] .page-nos {
+  opacity: 0;
+}
+
+/* 翻页热区：宽度由 ReaderView 按 bookFrame.outerPad 注入（= 纸张外缘到正文
+   之间那条空白带）。热区**只铺在这条空白上**，所以永远压不到字 ——
+   中间整块正文完整留给划词与选择。
+
+   顺带解决「看不到热区在哪」：指针一进这条带子就浮出一道竖光柱并开始呼吸
+   （见下面 .tap-zone::after），于是不用任何常驻装饰，边界也看得见。
+   热区上**刻意不挂 title** —— 那是浏览器原生 tooltip，会弹在纸上，见 ReaderView 里那段。 */
+.tap-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--tap-w, 76px);
+  z-index: 10;
+  cursor: pointer;
+}
+
+/* 贴着**纸张**的外缘，不是窗口的外缘：版面宽度选「适中/窄」时纸张会居中收窄，
+   热区跟着纸走才不会跑到纸外面去（--page-x 由 ReaderView 注入，满宽档为 0）。 */
+.tap-zone[data-side='left'] {
+  left: var(--page-x, 0px);
+}
+
+.tap-zone[data-side='right'] {
+  right: var(--page-x, 0px);
+}
+
+/* 悬停时才浮出的那层。content/position/inset 与背景由下面共用块统一给 */
+.tap-zone::after {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+/* 悬停也呼吸 —— 与首次指引共用同一套 keyframes、同一周期、同一相位。
+   两者形状已经一致（共用背景规则），时间上也得一致，
+   否则同一根光柱在两种场合会是两种脾气。
+
+   ⚠️ 下面三个值必须**配套**，改一个就打乱了，悬停进去会「跳」一下：
+     · opacity 给 0.35 —— 正是呼吸曲线 0%/100% 的亮度，动画接管时无缝接上；
+     · animation-delay 0.18s —— 让「浮现」这段先由 transition 走完。
+       delay 期间动画不产生效果（没有 fill-mode backwards），属性就是上面的 0.35，
+       所以 0.18s 之后是从曲线起点继续，而不是被拽回去；
+     · 若改成 opacity: 1（看着更顺）或去掉 delay，动画第一帧就会把亮度从 1
+       拽到 0.35 —— 那一下就是跳。
+   离开时动画被摘掉，opacity 从**当前相位**回到 0，仍然走 transition，所以淡出是连续的。 */
+.tap-zone:hover::after {
+  opacity: 0.35;
+  animation: veil-breath 2.5s ease-in-out 0.18s infinite;
+}
+
+/* ---------- 悬停提示 = 椭圆竖光柱 ----------
+   椭圆**竖光柱**（radial-gradient）—— 圆心落在纸的外缘、纵向正中的那一点上，
+   一条细而长的光顺着纸缘从顶贯到底。这是唯一的视觉反馈。
+
+   浓淡取自 --reader-accent-veil（**按纸反解出来的实色**，见 palette.ts 的
+   veilColor）：写死 alpha 会在深纸上叠成 1.13:1，等于没叠。
+
+   ⚠️ 光柱尺寸必须写**显式长度**，不能用极坐标关键字：
+     · 不写尺寸 → 默认 farthest-corner，在这个 76px 宽 × 整屏高的盒子里
+       半径 ≈ √(76² + 350²) ≈ 358px，色标被摊到 358px 上，
+       热区里只剩最边上几像素有色 —— 等于看不见；
+     · 写 closest-side → 圆心贴在纸缘，最近的那一侧距离是 **0**，
+       半径 = 0，整块直接消失。
+   现在的形状是一根**竖光柱**：纵向 50% 顶到盒子的上下尽头（盒子就是整个
+   阅读区，所以它是一条从顶贯到底的光）；横向 0.21 是原起点 1.05 的 20%
+   ——tap-w=76 时半径约 16px（直径约 32px），一半向纸内、一半压在纸外的空白带上。
+   这是调过几轮的收敛值：1.05 → 0.105 → 0.01155（过细，已在 1px 以内）→ 0.105 → 0.21。
+   横向仍窄于热区宽度，所以绝无可能压到字。
+   注意纵向**必须写百分比** —— 那里要的是「半个盒高」，是个随窗口变的值，
+   写死 px 会在窗口一变大时够不到上下的尽头。横向同理跟着 --tap-w 走，
+   「版面宽度」调窄（热区变窄）时光柱等比变细。
+
+   ▸ 这里**原来还有第二层**：一条极淡的整条 linear-gradient 作底
+     （--reader-accent-veil-soft）。它被去掉了 —— 主人不要整条发光。
+     要加回来，在下面 background 的 radial-gradient 后面补一个逗号再加：
+       linear-gradient(var(--veil-deg), var(--reader-accent-veil-soft, …), transparent)
+     并在两条规则里恢复 --veil-deg（左 90deg / 右 270deg）。
+     palette.ts 与各主题里的 -soft 值特意留着没删，就是为这一步。
+
+   下面的指引带与这里**完全同形**（它就是「不用悬停的悬停态」），所以共用这一套
+   —— 连承载它的盒子都一样：**光柱画在 ::after 伪元素上**，不是元素自己的背景。
+   这么摆是为了能单独给光柱加呼吸动画（见下面 veil-breath）：
+   若把背景画在 .tour-zone 元素上，一做 opacity 动画就连箭头和文字一起闪。 */
+.tap-zone::after,
+.tour-zone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* 压在箭头/文字**下面**。热区是 SC 根（z-index:10），负层不会漏到书页下面；
+     指引带不是 SC，负层会挂到 .reader-tour（z-index:12）—— 两边都安全。
+     几何上本来也不重叠（光柱半宽 16px，箭头在热区正中 38px 处），
+     但那是「半径 < 热区半宽」这个前提在兜着，写死 z-index 免得日后调大半径就压住字。 */
+  z-index: -1;
+  /* 圆心在左右纸缘；右侧由下面那条镜像规则覆盖 */
+  --veil-x: 0%;
+  background: radial-gradient(
+    ellipse calc(var(--tap-w, 76px) * 0.21) 50% at var(--veil-x) 50%,
+    var(--reader-accent-veil, color-mix(in srgb, var(--accent) 9%, transparent)),
+    transparent
+  );
+}
+
+.tap-zone[data-side='right']::after,
+.tour-zone[data-side='right']::after {
+  --veil-x: 100%;
+}
+
+/* ---------- 光柱呼吸（悬停光柱与首次指引共用） ----------
+   首次指引的光柱在停留时间里亮暗起伏 4 个来回（2.5s × 4 = TOUR_MS，见 ReaderView）；
+   悬停光柱引用同一套，所以两边节奏与相位完全一致。
+   只动 opacity，所以箭头和文字是**稳的** —— 它们不该跟着一起闪。
+   刻意**不写** @media (prefers-reduced-motion) 兜底：本项目已定下动效开关归应用自己管
+   （设置 →「翻页动画」），不跟随系统，理由见 prefs.tsx 里 pageAnim 那段注释。 */
+.tour-zone::after {
+  animation: veil-breath 2.5s ease-in-out infinite;
+}
+
+/* 退场之后把呼吸**冻结**在当前相位，别让它继续空转。
+   ⚠️ 这里刻意用 paused 而不是 `animation: none`：none 会让动画对 opacity 的
+   控制立刻失效，而伪元素没有别的 opacity 声明 → 瞬间弹回 1（全亮）再跟着父级
+   淡出，也就是退场时闪一下。paused 保留当前计算值，淡出是连续的。 */
+.reader-tour[data-off='true'] .tour-zone::after {
+  animation-play-state: paused;
+}
+
+@keyframes veil-breath {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ---------- 首次进入的翻页指引 ----------
+   把「能点哪儿」直接画出来 —— 两条带子就是热区本身的形状与位置，
+   所以这不是装饰，是说明书。10 秒后自己淡去，一翻页也提前退场。
+   pointer-events:none —— 它盖在热区上，绝不能把点击吃掉。 */
+.reader-tour {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  transition: opacity 1.1s ease;
+}
+
+.reader-tour[data-off='true'] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 1.1s ease,
+    visibility 0s linear 1.1s;
+}
+
+.tour-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--tap-w, 76px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  /* 箭头也是画在纸上的，跟进度条 / 热区同一套自适应强调色 */
+  color: var(--reader-accent, var(--accent));
+}
+
+/* 指引带与热区同宽同位置，所以也要跟着纸张走。
+   它的提示**刻意与悬停态一模一样**（见上面 .tap-zone::after 那段）——
+   它就是「不用悬停的悬停态」：形状必须一致，否则教的是另一个样子。
+   于是那层极淡的整条被去掉后，这里也同步只剩一根竖光柱（共用同一条规则，
+   不用另写）。曾经它比悬停态浓一档（11% vs 9%）打底，那是在「整条发光」的年代。
+   唯一的差别是**时间上的**：悬停是「浮现 + 呼吸」（先 0.18s 淡入、再进呼吸），
+   指引带没有那次悬停动作，一进场就在呼吸。形状、浓淡、节奏、相位全同
+   （同一份背景规则 + 同一套 veil-breath keyframes）。
+   ⚠️ 副作用如实记一笔：箭头/文字现在落在**没有底色**的热区里，只靠箭头上的
+   --reader-accent 着色来提示。若主人反馈「首次指引太不明显」，最省事的做法是
+   给 .tour-zone 单独加回那层整条（一条 linear-gradient，见上面注释里的复原步骤），
+   而**不要**去加宽光柱 —— 光柱是悬停反馈的形状，两者同形这条约束不能破。
+   ⚠️ 另有一处节奏不齐：箭头自己的 tour-nudge 是 1.9s（含 0.7→1 的透明度起伏），
+   光柱 veil-breath 是 2.5s。两个周期不同步，观感上可能略杂。若主人觉得乱，
+   把 tour-nudge 里的 opacity 去掉（只留位移）是最干净的解法，不必改周期。
+   ——现在悬停态也呼吸了，这条建议的适用面更大了一档。 */
+.tour-zone[data-side='left'] {
+  left: var(--page-x, 0px);
+}
+
+.tour-zone[data-side='right'] {
+  right: var(--page-x, 0px);
+}
+
+.tour-arrow {
+  display: flex;
+  animation: tour-nudge 1.9s ease-in-out infinite;
+}
+
+.tour-zone[data-side='left'] .tour-arrow {
+  --nudge: -3px;
+}
+
+.tour-zone[data-side='right'] .tour-arrow {
+  --nudge: 3px;
+  animation-delay: 0.35s;
+}
+
+@keyframes tour-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateX(var(--nudge, 3px));
+    opacity: 1;
+  }
+}
+
+.tour-label {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+}
+
+/* 说明文字压在纸的最下沿 —— 那里正是 marginY 留出来的空白，不会盖住正文 */
+.tour-note {
+  position: absolute;
+  left: 50%;
+  bottom: 11px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+  background: color-mix(in srgb, var(--reader-bg) 74%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-arrow {
+    animation: none;
+  }
+}
+
+.loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--reader-bg) 92%, transparent);
+}
+
+/* ---------- 打开前的准备态（Calibre 转换 / 转换失败） ----------
+   注意这里落在**纸张**上，所以配色走 --reader-* 而不是外壳的 --fg-*：
+   纸色可能是自定义的任意值，外壳令牌在这块区域并不成立。 */
+
+.reader-prep {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+  color: var(--reader-fg);
+}
+
+/* 转圈的颜色从纸色与字色派生，不写死 —— 深浅纸、自定义配色下都自然，
+   唯一借用的外壳令牌是强调色，那个本来就是「画在纸上的强调色」 */
+.prep-spin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--reader-fg) 22%, transparent);
+  border-top-color: var(--reader-accent, var(--accent));
+  animation: prep-spin 0.85s linear infinite;
+}
+
+@keyframes prep-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.prep-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.prep-note {
+  margin: 0;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+}
+
+/* 错误原文整段展示：后端已经把「装 Calibre + 下载地址 + 环境变量逃生口」
+   都写进消息里了，前端再概括一遍只会丢掉信息 */
+.prep-error {
+  margin: 0;
+  max-width: 460px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--reader-fg) 14%, transparent);
+  background: color-mix(in srgb, var(--reader-fg) 7%, transparent);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: left;
+  white-space: pre-wrap;
+  color: color-mix(in srgb, var(--reader-fg) 78%, transparent);
+}
+
+.reader-prep[data-failed='true'] .prep-title {
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prep-spin {
+    animation: none;
+  }
+}
+
+/* ---------- TXT / 列式分页 ---------- */
+
+.txt-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 34px 0;
+}
+
+.txt-columns {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 分栏正文的剪裁盒。宽度由 TxtReader 注入 = 版心宽 contentW。
+   ⚠️ 它**只**干一件事：把溢出的列裁在版心边界上。
+   宽度别改成 100% / 纸张宽 —— 纸张比版心宽（两侧各一条 outerPad 白边），
+   在纸张那层裁剪，左右两条缝里透出来的就是相邻页的字（主人报的「左右
+   边缘都有上下页的内容露出来」就是这么来的）。
+   也不要把 overflow 挪到 .txt-columns-inner 上：那会把分栏测算要读的
+   scrollWidth 换成另一个语义，列数就数不准了。 */
+.txt-clip {
+  flex: none;
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.txt-columns-inner {
+  flex: none;
+  max-width: 100%;
+  height: 100%;
+  column-fill: auto;
+  will-change: transform;
+  transition: transform 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* ⚠️ 翻页动画期间**正文条必须瞬移**，不能自己补间。
+   它身上那条 0.28s 是"没开翻页动画"时的兜底动作；一旦和纸的 340ms 同时跑，
+   就成了两条独立的钟：纸往左让开的同时，露出来的新页自己也在往左滑 ——
+   主人 2026-09-29 报的「点翻页时，正文正在阅读的文字看到下一页滑动过来」
+   就是它。翻页动画的设计是"**只有纸在动**"：旧的一幅随纸走掉，
+   新的一幅是原地**露**出来的。
+   属性由 ReaderView 挂在 `.book-frame` 上，只在翻页那一段为 true ——
+   翻完就摘掉，所以别的路径（关掉动画直接跳页、改字号重排）该有的补间都还在。 */
+.book-frame[data-flipping='true'] .txt-columns-inner {
+  transition: none;
+}
+
+/* （2026-09-29 曾在这里藏过整个 .reader-host —— 那是复印件几何还没修对时的
+   止血措施。V-34 把复印窗口修对之后撤掉：底下的新页要**跟着滑边露边**，
+   藏着它的话滑动时露出来的全是纸色，主人看的就是「新页没有显示」。 */
+
+.txt-body {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  line-break: strict;
+  hanging-punctuation: allow-end;
+}
+
+.txt-body p {
+  margin: 0 0 0.65em;
+}
+
+/* ---------- 右侧抽屉 ---------- */
+
+/* 抽屉外那层「点一下就收起」的接住层。
+   **刻意做成全透明**：阅读时蒙一层灰会闪，而且五套主题各要配一次色，
+   收益只是「暗示可点」—— 而点纸面收起面板是阅读器里近乎本能的动作，不需要暗示。
+   z-index 卡在 29，是算过的：
+     · 10（翻页热区）/ 15（页码条）在上面的都要被它压住，否则点两侧会翻页而不是收起；
+     · 30（抽屉自身）在它上面，面板里的按钮照常点；
+     · 40（顶栏，阅读态是浮层）在它上面 —— 点顶栏那几个入口仍能**直接切到另一个面板**，
+       不会先被这层吃掉一下变成「只关不开」。 */
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  background: transparent;
+}
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 316px;
+  z-index: 30;
+  background: var(--group-bg);
+  border-left: 1px solid var(--border);
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  animation: drawer-in 0.2s ease;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(18px);
+    opacity: 0.35;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+  color: var(--fg);
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 14px 28px;
+  color: var(--fg);
+}
+
+.drawer-note {
+  font-size: 12.5px;
+  color: var(--fg-faint);
+  line-height: 1.7;
+  margin: 8px 2px;
+}
+
+/* ---------- 朗读 ---------- */
+
+/* 面板顶上那句。要说清两件事：为什么不能念、现在念到哪儿了 */
+.speak-stat {
+  margin: 2px 2px 12px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+}
+
+/* 上一段 / 播放 / 下一段。三个平分这一行 —— 「开始朗读」虽然是要按的那个，
+   但独占一行会让这排控制在窄抽屉里显得很挤，也分不清它是"控制"的一员 */
+.speak-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.speak-row .tb-btn {
+  flex: 1;
+  justify-content: center;
+  height: 30px;
+  background: var(--hover);
+}
+
+.speak-row .tb-btn:hover:not(:disabled) {
+  background: var(--active);
+}
+
+/* 正在念的时候这颗按钮是亮着的（data-on 是常置的，靠上面那条 hover 区分） */
+.speak-row .tb-btn[data-on] {
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+}
+
+.speak-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+
+.speak-label {
+  flex: none;
+  width: 28px;
+  color: var(--fg-faint);
+}
+
+.speak-field input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  /* 让滑块跟着主题走，否则是浏览器自绘的那条蓝 */
+  accent-color: var(--accent-ink, var(--accent));
+}
+
+.speak-field select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+/* 语速读数用等宽数字 —— 拖动时数字变化不会让后面的字左右抖 */
+.speak-val {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+}
+
+.speak-tip {
+  margin: 14px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--fg-faint);
+}
+
+/* ---------- 划词问 AI ---------- */
+
+/* 面板顶上那句状态，同时也是**错误横幅**：服务端返回的
+   「invalid api key」「model not found」会原样出现在这里，
+   所以它不能截断、也不能只占一行 */
+.ai-stat {
+  margin: 2px 2px 12px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+}
+
+/* 出错时换醒目色。用主题令牌而不是写死红 —— 五套主题各有一支 --danger */
+.ai-stat[data-err='true'] {
+  color: var(--danger);
+  /* 服务端可能回一整段 JSON，让它自己折行，别把抽屉撑破 */
+  word-break: break-word;
+}
+
+/* 引文。左边一道竖线是引用块的通用写法，与批注导出里那套视觉语言一致。
+   限高 + 内部滚动：划满一整段时它能有十几行，不限制就把面板撑爆了 */
+.ai-quote {
+  margin: 0 2px 12px;
+  padding: 8px 10px;
+  max-height: 148px;
+  overflow-y: auto;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0 7px 7px 0;
+  background: var(--hover);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.75;
+  /* 引文是原文，缩进和换行都按原样保住 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-where {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+/* 一问一答。问句弱化（左边一道细线），把版面让给答案 */
+.ai-turn {
+  margin: 0 2px 12px;
+}
+
+.ai-turn[data-role='user'] {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.ai-turn-role {
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.ai-turn-body {
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--fg);
+  /* 模型爱用列表和空行，挤成一段就没法读了 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 等回答时的那个省略号。轻轻呼吸一下 —— 让「它在想」和「卡住了」看得出区别 */
+.ai-wait {
+  color: var(--fg-faint);
+  animation: ai-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes ai-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 还没问之前的现成问法 */
+.ai-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 2px 12px;
+}
+
+.ai-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-chip:hover {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+/* 提问行。复用搜索那套 .find-input / .find-go：同一个抽屉里两种输入框
+   长得不一样，会显得是两个不相干的东西做的 */
+.ai-ask {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0 2px 4px;
+}
+
+/* ---- 设置页里的 AI 配置 ---- */
+
+.ai-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+
+.ai-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ai-field .ai-label {
+  flex: none;
+  width: 62px;
+  font-size: 12.5px;
+  color: var(--fg-faint);
+}
+
+/* 地址和模型名都很长，输入框得能伸开 */
+.ai-field .find-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 同一行里的下拉（目前只有「网上探索」的搜索引擎）。
+   全局 select 是 `width: 100%`，在这一行里会被拉满整行 ——
+   就三个选项，不需要那么宽 */
+.ai-field select {
+  flex: none;
+  width: 132px;
+}
+
+.ai-hint {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+/* 「测试连接」的结果。就地显示，因为服务端的错误原文可能有一两百字，
+   塞进右上角那条小提示会被截掉 —— 而那正是唯一能用来定位问题的东西 */
+.ai-result {
+  margin: 10px 2px 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.ai-result[data-ok='false'] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---------- 正文搜索 ---------- */
+
+.find-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 2px 0 10px;
+}
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.find-input:focus {
+  outline: none;
+  border-color: var(--accent-ink, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* type=search 会带一个浏览器自绘的清除叉，五套主题下都是同一副黑样，
+   跟这里的配色对不上；用户自己删字就行，收掉 */
+.find-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.find-input::placeholder {
+  color: var(--fg-faint);
+}
+
+/* 提交按钮。搜索**只在按下它（或回车）之后才开始** —— 边打边搜要在中途白搜好几遍，
+   每遍都得逐节解压 + 建文档 + 跑匹配，用户感觉到的就是打字卡。
+   做成图标而不是「搜索」两个字：这条栏在抽屉里本来就窄。 */
+.find-go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.find-go:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+/* 输入框空着（没得搜）、或者正在搜（再点一遍只是从头再来）—— 两种都按不动 */
+.find-go:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.find-stat {
+  margin: 0 2px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-faint);
+}
+
+/* 结果条目是两行的（章节名 + 摘录），用不了 .toc-item 那套单行省略 */
+.find-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.find-hit:hover {
+  background: var(--hover);
+}
+
+/* 停在刚才点开的那条上 —— 一口气跳了五六处之后，得知道自己上一条看的是哪 */
+.find-hit[data-on='true'] {
+  background: var(--accent-soft);
+}
+
+.find-chapter {
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.find-excerpt {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--fg-muted);
+  /* 摘录可能挺长（foliate 按句子边界截），最多给三行，别让一条结果占掉半屏 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 命中词。**必须覆盖 mark 的浏览器默认样式**（黄底黑字）——
+   在深色和石墨主题上那一抹亮黄会刺眼得跳出来，
+   所以改用跟「选中态的标签 chip」同一套强调色。 */
+.find-excerpt mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+  font-weight: 600;
+}
+
+/* 书签面板顶上的「添加书签」。放在列表**前面**：
+   一条书签都没有的时候它是唯一能做的事，排在空列表下面就没道理了 */
+.mark-add {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 2px 12px;
+}
+
+.mark-add-tip {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.mark-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.mark-row .toc-item {
+  flex: 1;
+}
+
+.toc-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toc-item:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.toc-item[data-level='1'] {
+  padding-left: 22px;
+  font-size: 12px;
+}
+
+/* 「你在这里」：读到哪一章，目录里那一项就亮起来。
+   用的是**左侧一条竖线 + 主文字色**，不是整块底色 —— 目录本来就密，
+   整行铺底色会让整张列表看成一片色块，反而找不出是哪一行。
+   竖线还有个好处：缩进层级不同（data-level 会改 padding-left）时，
+   不管多深都贴着同一根左边缘，一眼能看出"读到这儿"。 */
+.toc-item[data-on='true'] {
+  position: relative;
+  color: var(--fg);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+
+.toc-item[data-on='true']::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+

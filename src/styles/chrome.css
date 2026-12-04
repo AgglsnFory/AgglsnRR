@@ -1,0 +1,984 @@
+/* ---------- 标题栏 ----------
+   取代系统标题栏：整条可拖拽、双击最大化、配色跟随主题。
+   chrome = 与侧栏同色（书库态）；desk = 融进阅读底色（阅读态），
+   所以阅读时整扇窗看起来只有「桌面 + 一张纸」。 */
+
+.titlebar {
+  position: relative;
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--titlebar-bg);
+  transition: transform 0.26s ease, opacity 0.26s ease;
+}
+
+/* macOS 走 `titleBarStyle: Overlay`（见 src-tauri/tauri.macos.conf.json）：
+   系统把红绿灯**浮在内容之上**，位置由 `trafficLightPosition` 定（x:16, y:20）。
+   ⚠️ y **不是**「按钮距顶多少」—— tao 只拿它算标题栏容器的高度（`按钮高 + y`），
+   按钮实际距顶约 `y - 8`。要红绿灯落在 40px 标题栏的中线上，取 20 正好
+   （中心 20px）。填 14 得到的是距顶 6px，看着就是「贴着上边缘」。
+   标题栏得把那段宽度让出来，否则左侧第一个按钮会压在关闭键底下。
+   86px = 红绿灯自己占的宽（16 + 12×3 + 8×2 = 68）再加 18px 间隙。
+   右边补一点内边距 —— Windows/Linux 靠自绘窗口按钮的 `margin-left` 撑开，
+   macOS 上没有那块，不补就会贴到窗口边缘。
+   用 `data-os` 而不是别的选择器：平台只能由 JS 判断，由 main.tsx 写在 `<html>` 上。 */
+html[data-os='mac'] .titlebar {
+  padding-left: 86px;
+  padding-right: 14px;
+}
+
+/* 阅读态：标题栏**浮在**阅读面之上，不占布局 ——
+   所以收起时不留缝，整扇窗就是一张干净的纸。磨砂是为了滑出滑入不突兀。
+   底色取纸色而不是桌面色：全屏阅读下已经没有书桌了。 */
+.titlebar[data-surface='desk'] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  color: var(--reader-fg);
+  background: color-mix(in srgb, var(--reader-bg) 82%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 沉浸：整条滑出画面。唤出**只认窗口顶端那条 64px 热区**（父级负责），
+   指针进到别处一律不打扰 —— 不然鼠标随便一动标题栏就闪出来，很吵。
+   窗口键也一起藏：指针移到顶端就能唤回，不必留一条常驻的干扰。 */
+.titlebar[data-hidden='true'] {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+
+.titlebar-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 40%;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+/* 阅读态的书名。跟在左侧「书库」后面，不再绝对居中。
+   **宽度上限 30%** —— 书名带作者常常几十个字，不封顶就会把右侧那排面板入口
+   挤出画面。放不下就省略，全名靠 `title` 悬停看。
+   限宽用 vw 而不是 %：百分比是相对 `.titlebar-left`，而那个容器的宽度会随
+   右侧按钮的增减变化，那就不是「整个版面（顶栏）的 30%」了 —— 窗口即视口，
+   vw 才是按整条顶栏算的。 */
+.tb-book {
+  /* 0 1 auto = 按内容宽，但空间不够时**允许收缩**（配合下面的 overflow 出省略号）；
+     不收缩的话它会顶着右侧按钮，把那排入口挤到窗口外 */
+  flex: 0 1 auto;
+  /* 收缩到比内容还窄的前提 —— 少了它，flex 项的自动最小尺寸会把省略号顶掉 */
+  min-width: 0;
+  max-width: 30vw;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--reader-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 书名右边那句「第三章 风起 · 第 42 页」。
+   与书名同一套收缩规则（自己省略、`title` 看全），但**上限更小**：
+   窗口窄的时候它是次要信息，该比书名先让步。
+   左边那条竖线把它和书名分开 —— 靠 gap 分不开，两段都是同色小字，
+   不留线看着像一个整句。 */
+.tb-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 26vw;
+  padding-left: 9px;
+  border-left: 1px solid color-mix(in srgb, var(--reader-fg) 16%, transparent);
+  font-size: 12px;
+  font-weight: 400;
+  color: color-mix(in srgb, var(--reader-fg) 62%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 左侧「书库」按钮**不参与收缩**：窄窗口下该先让书名截短，
+   而不是把这个按钮压得只剩半个字（那边是唯一回书库的路） */
+.titlebar-left > .tb-btn {
+  flex: none;
+}
+
+.titlebar-right {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+/* 书库态：白底上的灰按钮；阅读态：桌面底色上的按钮，用 --fg-muted 两套都成立 */
+.titlebar-actions .tb-btn,
+.titlebar-left .tb-btn {
+  color: var(--fg-muted);
+}
+
+.titlebar-actions .tb-btn:hover,
+.titlebar-left .tb-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* 只有图标的按钮。照 padding 撑出来是个扁矩形，跟旁边那些两个字宽的按钮
+   排在一起会显得没对齐 —— 直接给正方形并居中。（要写在 .tb-btn 之后，
+   两边特异性一样，靠顺序取胜。） */
+.tb-icon-btn {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* 顶栏里的分组竖线。把「改变当前这本书怎么看 / 怎么念」的那三个开关
+   跟后面那排「打开某个面板」的入口分开 —— 两类混在一起，一眼分不出点了会怎样。
+   高度 14px：跟 12px 的字差不多高，拉满整条顶栏会显得像在切分窗口。
+   前后间距 = `.titlebar-actions` 的 `gap: 2px` + 这里的 `margin: 0 3px` = 各 5px */
+.tb-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border);
+}
+
+.titlebar-actions .tb-btn[data-on='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+}
+
+/* 阅读态的标题栏是**浮在纸上**的（surface=desk），所以亮起来的那两个按钮
+   （如「双页」「排版」）的字与底也必须跟着纸走，否则自定义深/浅纸色下
+   蓝字会糊在纸里。书库态（浮在标题栏底色上）不受影响，照用主题的强调色。 */
+.titlebar[data-surface='desk'] .titlebar-actions .tb-btn[data-on='true'] {
+  background: var(--reader-accent-soft, var(--accent-soft));
+  color: var(--reader-accent, var(--accent));
+}
+
+.tb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tb-btn:disabled:hover {
+  background: none;
+  color: var(--fg-muted);
+}
+
+.win-controls {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+.win-btn {
+  width: 44px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.win-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.win-btn[data-role='close']:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+/* ---------- 侧栏 ---------- */
+
+.rail {
+  width: 216px;
+  flex: none;
+  background: var(--rail);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  /* 上边距 16px：分组标题删掉之后原本是 6px（那 6px 是标题原来顶着的基线），
+     主人先让整体下移 30px 试了试，16px 是回退 20px 之后定的。
+     留 6px 垫底是为了别让第一项贴死窗口上沿 —— 那道分组标题没了，
+     窗口顶边就是唯一的参照，留一点呼吸总比顶着好。 */
+  padding: 16px 10px 10px;
+  overflow-y: auto;
+}
+
+.menu-brand-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 4px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.menu-brand-name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--fg);
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nav-item:hover:not([data-active='true']) {
+  background: var(--hover);
+}
+
+.nav-item[data-active='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.nav-glyph {
+  width: 16px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.75;
+}
+
+.nav-item[data-active='true'] .nav-glyph {
+  opacity: 1;
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-count {
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item[data-active='true'] .nav-count {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* 底部菜单按钮置底：margin-top:auto 把它推到侧栏最下。
+   rail 是 flex column，auto 外边距会吃掉主导航以下的全部剩余空间。
+   原来这里单独放「设置」，后来升级成 AppMenu（设置/检查更新/数据目录/反馈/关于/退出）。 */
+.rail-footer {
+  margin-top: auto;
+}
+
+/* 分组标题（.rail-section）、.nav-action、.rail-spacer、.rail-dir
+   这四块2026-10-14 删掉了：两个分组标题合并、「添加图书/添加目录」搬去顶栏、
+   「引用式书库 · 不改动原文件」那句删掉。于是侧栏只剩一列入口。 */
+
+/* ---------- 主区 ---------- */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* 主区底色跟**侧栏 + 顶栏**一致（2026-10-14 主人定的）。
+     原来用 `var(--bg)`，而浅色三套主题里 `--bg` 与 `--rail` 是两个值
+     （light `#ffffff` / `#f2f2f4`、sepia `#f7f1e3` / `#ece1c9`、
+     green `#e5edde` / `#cfdfc6`）—— 于是侧栏与主区之间有一条看得见的
+     竖直分界。深色两套（dark / graphite）本来两个值就相同，所以只有浅色会看出来。
+
+     刻意**不改 `--bg` 那个令牌本身**：它另有 7 处在用（`.shell` / `.app` /
+     若干抽屉与弹层），改令牌会连带把那些面板也拉成同一个色。
+     只改 `.main` 这一个背景，范围最小、意图最清楚。 */
+  background: var(--rail);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 26px 12px;
+  flex: none;
+}
+
+.topbar .count {
+  font-size: 12px;
+  color: var(--fg-faint);
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 「添加图书 / 添加目录」——从侧栏底部搬来的（2026-10-14）。
+   紧贴在搜索框左边，所以它们与搜索框之间只留 6px（同 `.topbar` 的 gap 是 12，
+   这里靠负 margin 把间距收窄，不然两个按钮会被 gap 撑得离搜索框很远）。 */
+.topbar-add {
+  flex: none;
+  margin-right: -6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.topbar-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.topbar-add:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.search {
+  flex: none;
+  width: 190px;
+  height: 28px;
+  padding: 0 12px 0 29px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.4'/%3E%3Cpath d='M10.5 10.5 14 14'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 9px center;
+  background-size: 14px 14px;
+  outline: none;
+  font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, width 0.22s ease;
+}
+
+.search::placeholder {
+  color: var(--fg-faint);
+}
+
+.search:focus {
+  width: 240px;
+  border-color: var(--accent-ink, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 书库排序下拉。
+   ⚠️ 全局 `select` 规则里有 `width: 100%`，顶栏里必须改回自适应宽度，
+   否则它会抢走一整行、把搜索框挤到掉行。圆角/内边距跟搜索框对齐成一个胶囊，
+   两个控件挨着才像一组。箭头沿用全局那条 chevron 背景图，这里不动它。 */
+.topbar .sort {
+  flex: none;
+  width: auto;
+  height: 28px;
+  padding: 0 26px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  outline: none;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar .sort:hover {
+  border-color: var(--border-strong);
+}
+
+.topbar .sort:focus {
+  border-color: var(--accent-ink, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.05);
+  transition: background 0.12s ease;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn:active {
+  background: var(--active);
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.btn-primary:hover {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn:disabled:hover {
+  background: var(--surface);
+}
+
+.btn-primary:disabled:hover {
+  background: var(--accent);
+}
+
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 26px 40px;
+}
+
+/* ---------- 封面墙 ---------- */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 30px 22px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+/* 键盘焦点圈。书卡加了 tabIndex（role=button）之后必须有这个，
+   否则键盘用户 Tab 到书卡上完全看不出焦点在哪。
+   只用 :focus-visible，鼠标点书不会留下难看的圈。 */
+.card:focus-visible {
+  outline: 2px solid var(--accent-ink, var(--accent));
+  outline-offset: 2px;
+}
+
+.card-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--cover-shadow), 0 0 0 1px var(--cover-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.card:hover .card-cover {
+  box-shadow: var(--cover-shadow-hover), 0 0 0 1px var(--cover-hairline);
+  transform: translateY(-2px);
+}
+
+.card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 生成的封面 —— 没有真封面的书（txt/mp3 天生没有，图少的 EPUB 里也常一张图都没有）
+   现画一张：书名 + 作者 + 一条书脊。色相 --ph-h 由书名算出（行内给，同一本书每次
+   同色），明暗刻度来自主题，所以五个主题下都成立。
+   这里的 `--ph-h: 220` 只是兜底 —— 行内样式优先级更高，会盖掉它。 */
+.card-ph {
+  --ph-h: 220;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 13px 13px 19px;
+  overflow: hidden;
+  text-align: left;
+  background: linear-gradient(
+    168deg,
+    hsl(var(--ph-h) var(--ph-s) var(--ph-l1)) 0%,
+    hsl(var(--ph-h) var(--ph-s) var(--ph-l2)) 100%
+  );
+  color: hsl(var(--ph-h) 14% var(--ph-fg-l));
+}
+
+/* 书脊：左边一条竖带。就这么一笔，卡片立刻有「书」的样子 */
+.card-ph::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 6px;
+  background: hsl(var(--ph-h) var(--ph-spine-s) var(--ph-spine-l));
+}
+
+/* 右下角一枚很淡的圆，免得整块死板 */
+.card-ph::after {
+  content: '';
+  position: absolute;
+  right: -34px;
+  bottom: -34px;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: hsl(var(--ph-h) 46% 60% / 0.14);
+}
+
+.card-ph-title {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.card-ph-author {
+  position: relative;
+  z-index: 1;
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-badge {
+  position: absolute;
+  bottom: 11px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card:hover .card-badge,
+.card-badge[data-pending='true'] {
+  opacity: 1;
+}
+
+.card-badge[data-pending='true'] {
+  background: rgba(120, 120, 128, 0.82);
+}
+
+.card-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card:hover .card-tools {
+  opacity: 1;
+}
+
+.card-tool {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  color: #fff;
+  background: rgba(20, 20, 22, 0.55);
+  transition: background 0.12s ease;
+}
+
+.card-tool:hover {
+  background: rgba(20, 20, 22, 0.85);
+}
+
+/* 「在新窗口打开」在多开被关掉时置灰。
+   disabled 的按钮不响应 hover，但**图标要还能看清** —— 0.45 在白底封面上
+   仍看得出来是个窗口图标，只是明说了「现在点不动」。 */
+.card-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.card-tool:disabled:hover {
+  background: rgba(20, 20, 22, 0.55);
+}
+
+/* 书卡右键菜单。
+   遮罩压在菜单下面、其它一切上面：点任何空白处都等于「关掉菜单」，
+   不必去猜用户接下来点的是背景还是滚动条。 */
+.ctx-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.ctx-menu {
+  position: fixed;
+  z-index: 61;
+  min-width: 180px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ctx-menu button {
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg);
+}
+
+.ctx-menu button:hover:not(:disabled) {
+  background: var(--seg-bg);
+}
+
+.ctx-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 危险项只染文字，不铺红底 —— 菜单里一片红会盖过「移除」这两个字本身 */
+.ctx-menu .ctx-danger {
+  color: var(--danger);
+}
+
+/* 底部「菜单」按钮弹出的那张菜单：在通用 .ctx-menu 之上，给长菜单项留够宽度 */
+.app-menu {
+  min-width: 208px;
+}
+
+/* 底部「菜单」按钮弹出的那张菜单里，分组之间的一条细分隔线 */
+.menu-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border);
+}
+
+/* ---- 关于 / 检查更新 弹窗 ----
+   和右键菜单共用令牌与遮罩思路，但这是居中的模态框：点遮罩关、点框内不关。
+   不用 <dialog> 原生元素是因为无边框窗里它的置中与层级不好控，fixed 更稳。 */
+.dlg-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dlg {
+  width: min(440px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.32);
+}
+
+.dlg-title {
+  padding: 18px 20px 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px 18px;
+}
+
+.dlg-foot button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+.dlg-foot button:hover {
+  background: var(--seg-bg);
+}
+
+.dlg-foot .dlg-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.dlg-foot .dlg-primary:hover {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+
+.dlg-foot button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dlg-foot button:disabled:hover {
+  filter: none;
+  background: transparent;
+}
+
+.dlg-foot .dlg-primary:disabled:hover {
+  background: var(--accent);
+}
+
+.about-body {
+  padding: 16px 20px 4px;
+}
+
+.about-brand {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  margin-bottom: 14px;
+}
+
+.about-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.about-row span:last-child {
+  color: var(--fg);
+}
+
+.dlg-link {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.dlg-link:hover {
+  text-decoration: underline;
+}
+
+.update-body {
+  padding: 14px 20px 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.update-hint {
+  color: var(--fg-muted);
+  padding: 8px 0;
+}
+
+.update-error {
+  color: var(--danger);
+}
+
+.update-new {
+  color: var(--fg);
+  padding-bottom: 6px;
+}
+
+.update-name {
+  color: var(--fg-muted);
+  padding-bottom: 8px;
+}
+
+.update-notes {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+  background: var(--seg-bg);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 4px 0 0;
+}
+
+.update-progress {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+}
+
+.update-progress-label {
+  margin-bottom: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.update-progress-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.update-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.15s ease;
+}
+
+/* 删除的二次确认态。
+   这个 × 只有 22px，旁边就是「标签」，而点下去会连带删掉这本书的
+   笔记 / 高亮 / 书签 / 进度（库里是 ON DELETE CASCADE）—— 所以点第一下
+   只把它点亮成「确定?」，再点一下才真删；4 秒不动自动退回常态。
+   配色沿用项目里 `.btn-danger` 的做法（淡底 + danger 文字），而不是
+   danger 实底 + 白字 —— 石墨主题的 --danger 是浅红 #ff7a6e，白字压上去
+   对比度不够。宽度放开到能放下两个字。 */
+.card-tool-del[data-armed='true'] {
+  width: auto;
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.card-tool-del[data-armed='true']:hover {
+  background: var(--danger);
+  color: var(--surface);
+  filter: none;
+}
+
+.card-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.card-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  padding: 0 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-sub {
+  font-size: 12px;
+  color: var(--fg-faint);
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: -4px;
+}
+
+.card[data-dim='true'] .card-cover {
+  opacity: 0.7;
+}
+

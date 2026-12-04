@@ -1,4 +1,4 @@
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type {
@@ -214,6 +214,38 @@ export default function SettingsPanel({
   }
 
   /**
+   * 窗口大小/位置记忆的「撤销键」。窗口几何不进数据库（只落在数据目录的
+   * window-state.json），所以这里既能删记忆又能当场把窗口摆回默认尺寸 ——
+   * 如果只删文件，用户点了之后要重启才生效，看着像没点到。
+   */
+  const resetWindow = async () => {
+    try {
+      onNotify(await api.resetWindowBounds())
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
+   * 书库备份：SQLite 在线备份（含 WAL），不是拷贝 library.db 文件本身。
+   * 让用户自己挑路径 —— 自动塞进应用目录里的备份，换机器时一样找不到。
+   */
+  const pickBackup = async () => {
+    const picked = await save({
+      title: '备份书库',
+      defaultPath: 'AgglsnRR-书库备份.db',
+      filters: [{ name: 'SQLite 数据库', extensions: ['db'] }],
+    })
+    if (typeof picked !== 'string') return
+    try {
+      const path = await api.backupLibrary(picked)
+      onNotify(`书库已备份到：${path}`)
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
    * 标签管理。
    *
    * 改名与删除**刻意不放在书架的书卡面板里**：这两个操作会波及所有挂着这个标签的书，
@@ -414,13 +446,31 @@ export default function SettingsPanel({
   return (
     <div className="settings">
       <div className="group">
+        <div className="group-head">窗口与书库备份</div>
+        <p className="group-desc">
+          窗口的大小、位置与最大化状态会自动记住（写在数据目录的 <b>window-state.json</b>，
+          不进书库数据库）。想回到出厂尺寸就点下面第一颗按钮，当场生效，不必重启。
+          <br />
+          书库备份用 SQLite 的在线备份，会把 WAL 里还没落盘的最新进度、书签一起带出来；
+          <b>不要</b>自己复制 library.db —— 那样会漏掉最近几次改动。批注另有导出功能（笔记页）。
+        </p>
+        <div className="group-foot">
+          <button className="btn" onClick={() => void resetWindow()}>
+            恢复默认窗口大小
+          </button>
+          <button className="btn btn-primary" onClick={() => void pickBackup()}>
+            备份书库…
+          </button>
+        </div>
+      </div>
+      <div className="group">
         <div className="group-head">全文搜索索引</div>
         <p className="group-desc">
           全文搜索需要先把每本书的正文抽出来存一份可搜索的副本（<b>只读</b>：不改动、
           不搬动原文件，删掉只是下次要重建）。抽正文用与阅读引擎同一套解析：
           EPUB / MOBI / AZW3 / FB2 直接抽，TXT / Markdown / HTML 剥掉标记，
           DOC 之类要先在本应用里打开过一次（那样才会经过 Calibre 转换）。
-          PDF 暂不建索引。
+          PDF 会尽量抽取文字层；扫描版（纯图片）没有文字可抽，会记在下面的失败清单里。
         </p>
         <div className="dir-row">
           <span className="dir-path">

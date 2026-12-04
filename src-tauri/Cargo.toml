@@ -1,6 +1,6 @@
 [package]
 name = "bookshelf"
-version = "0.1.1"
+version = "0.1.2"
 description = "极简电子书阅读器"
 authors = ["Young"]
 edition = "2021"
@@ -19,7 +19,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 walkdir = "2"
 chardetng = "0.1"
 encoding_rs = "0.8"
@@ -30,6 +30,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # 所以这里加一条直接依赖**不会多下载一个包**，只是把它从「别人的依赖」
 # 变成「我们也能用」。
 sha2 = "0.10"
+
+# 全文检索要读 PDF 的文字层（V-46）。纯 Rust 实现，不依赖系统装 poppler。
+# 扫描版 PDF 没有文字层，会返回空串 —— 调用方据此给出「这本没有文字层」的提示。
+pdf-extract = "0.12"
 
 # 漫画（CBR）要解 RAR。RAR 是专有格式，**没有任何纯 Rust 实现** ——
 # 只能把 unrar 自己的解码器源码编进来。这个 crate 用 cc 去编内嵌的 C++

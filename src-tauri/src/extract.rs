@@ -47,7 +47,17 @@ pub fn from_bytes(bytes: &[u8], format: &str) -> Result<String, String> {
         "md" | "markdown" => Ok(markup::md_to_text(&text::decode(bytes))),
         // FB2 是 XML；xhtml/htm 与 html 同一套处理
         "html" | "htm" | "xhtml" | "fb2" | "xml" => Ok(markup::html_to_text(&text::decode(bytes))),
-        "pdf" => Err("PDF 的正文在压缩流与字体子集里，暂不建索引".to_string()),
+        // PDF 的正文在压缩流 + 字体子集（ToUnicode CMap）里，自己解不划算，
+        // 交给 pdf-extract。扫描版没有文字层 → 空串，如实说清，不算「失败」。
+        "pdf" => {
+            let text = pdf_extract::extract_text_from_mem(bytes)
+                .map_err(|e| format!("PDF 正文提取失败：{e}"))?;
+            if text.trim().is_empty() {
+                Err("这本 PDF 没有文字层（扫描版），没法建索引".to_string())
+            } else {
+                Ok(text)
+            }
+        }
         "" => Err("认不出这个格式".to_string()),
         other => Err(format!("{} 格式还不能建索引", other.to_ascii_uppercase())),
     }

@@ -4,6 +4,18 @@
 
 类型标记：`Added` 新增 · `Changed` 变更 · `Fixed` 修复 · `Removed` 移除 · `Security` 安全。
 
+## [0.1.2] - 2026-12-04
+
+### Added
+- 窗口大小、位置与最大化状态自动记忆；设置页新增「恢复默认窗口大小」，当场生效无需重启。
+- 支持把书**拖进窗口**添加；系统里双击电子书等文件可用 AgglsnRR 打开（需重新安装后注册文件关联）。
+- 书库备份：设置页「备份书库…」用 SQLite 在线备份（含 WAL），不会漏掉最近的进度与书签。
+- 前端测试（`npm test`，11 条），覆盖翻页曲线、书库排序、页码边距与批注导出。
+
+### Changed
+- PDF 纳入全文检索索引：能抽文字层的 PDF 可被搜到；扫描版明确提示「没有文字层」，并列入设置页的失败清单。
+- 样式表按功能拆成五个文件，CSS 内容与顺序不变。
+
 ## [0.1.1] - 2026-11-29
 
 ### Added
@@ -41,6 +53,7 @@
 - 跨章页码连续、双页对开奇偶页定位。
 - 章节标题在标题样式较弱的书中被正文反超 —— 按目录文字定位标题并兜底放大加粗，仅对「我的格式」生效。
 
-[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.1...main
+[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.2...main
+[0.1.2]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.2
 [0.1.1]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.1
 [0.1.0]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.0

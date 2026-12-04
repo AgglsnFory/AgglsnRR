@@ -1,0 +1,1103 @@
+/* ---------- 设置 / 排版控件 ---------- */
+
+/* 全宽铺满主区。原来是 max-width: 660px，窗口一宽就变成中央一条窄带。
+   现在宽度完全交给 .scroll 的左右内边距（26px）控制，这里不再封顶。
+
+   另：设置页的 10 个区块排成**三栏瀑布**（2026-10-14 主人定的，
+   「顺序从左到右、从高到低」= 先填满第一栏再换栏，正是 column 的默认行为）。
+   以前是单栏纵向一长条，右侧大片空白。 */
+.settings {
+  width: 100%;
+  column-count: 3;
+  column-gap: 20px;
+}
+
+/* 窄窗口降栏：设置页左边被**侧栏 216px** 压着（`.rail` 是 `flex: none`），
+   还要减 `.scroll` 左右 padding 各 26，所以内容可用宽 ≈ 视口宽 − 268。
+   `max-width` 量的是视口宽，断点按这个减出来的值取：
+     视口 1280 → 内容约 1012（三栏成立）
+     视口 1000 → 内容约 732 ⇒ 两栏
+     视口  680 → 内容约 412 ⇒ 一栏
+   降栏比让它横向溢出好：书库路径、标签输入框横着溢出没法看。 */
+@media (max-width: 1000px) {
+  .settings {
+    column-count: 2;
+  }
+}
+
+@media (max-width: 680px) {
+  .settings {
+    column-count: 1;
+  }
+}
+
+.group {
+  background: var(--group-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 16px 6px;
+  /* 同一栏内两个区块仍要靠 margin-bottom 分开 —— 保留原来的 20px */
+  margin-bottom: 20px;
+  /* ⚠️ **必须 `break-inside: avoid`**（同一个文件里栽过一次：CSS 多列里
+     「列」不是裁切容器 —— 见 TXT 那条列式分页的教训）。不写这句，
+     一个高区块（标签 / 离线词典那种带列表的）会被**拦腰截断**、
+     另一半出现在下一栏顶上。`-webkit-column-break` 是旧内核的名字，一并写上。 */
+  break-inside: avoid;
+  -webkit-column-break: avoid;
+}
+
+/* 区块标题（`.group-head`）下面一条细线，把标题与说明文字分开
+   （2026-10-14 主人要的 —— 见截图里标的那条线）。
+
+   为什么画在标题的 `border-bottom` 上、而不是插一个 `<hr>` 或给描述加顶边框：
+   十块一起改的话，`border-bottom` **不动盒模型的高度分配**，
+   间距不会走样；插元素就得重排每一块的间距，量不准。
+
+   颜色用**强调色**（不是 `--border`）—— 一开始用的是 `--border`，
+   主人说「换亮绿色」就改成了 `var(--accent-ink, var(--accent))`，理由见下。
+   先试过「相邻区块底色深浅交替」，主人在真机上看不出区别
+   （3% 与 10% 都试过），改成这条线更管用。
+
+   ⚠️ 这条 class 是**设置页 / 统计页 / 批注页共用**的，
+   所以这条线也会出现在那两处（批注页另有 `.anno-group-title` 收窄上间距，
+   它只改 `padding`，不会把线弄没）。要只在设置页画，selector 得换成
+   `.settings > .group .group-head` —— 主人看的是设置页，先按共用的来，
+   觉得别处多余再说。 */
+.group-head {
+  font-size: 13px;
+  font-weight: 600;
+  /* 下边距 8px：原来是 0（标题紧贴下面那段），加了线之后需要呼吸 */
+  padding: 14px 0 8px;
+  /* 线用**强调色**：石墨主题是亮绿 `#a7c299`（它的 `--accent-ink`），
+     其余四套没定义该变量、回落到各自的 `--accent`
+     （light/dark 蓝、sepia 橙、green 绿）—— 切主题时线跟着变。
+
+     为什么用 `var(--accent-ink, var(--accent))` 这个写法：石墨的
+     `--accent` 是**深墨绿** `#48683B`，压在深灰卡片底上只有 1.9:1
+     （那条主体太深，用作细线等于看不见）；而 `--accent-ink` 是它的
+     亮版（同色相、专供「当线条/细字用」），6.04:1。
+     其余四套没有明暗之分，用 `--accent` 本身即可。
+
+     核对过五套主题下这条线与卡片底的对比度：
+       light 4.02:1 · dark 3.82:1 · graphite 6.04:1 · sepia 4.13:1 · green 4.69:1
+     1px 细线 3:1 就够分辨，全部达标。 */
+  border-bottom: 1px solid var(--accent-ink, var(--accent));
+}
+
+/* 抽屉里的分组卡片不画边框。
+   抽屉底色就是 --group-bg，卡片底色也是它 —— 同一块底色上再描一圈线，
+   卡片并不成立（看不出是卡片），只在面板顶端留下一条横贯的线。
+   所以抽屉内一律不描边；抽屉自己的左边缘 + 阴影已经交代了面板边界。
+   只删边框、保留 padding：内容位置零位移。 */
+.drawer .group {
+  border: none;
+}
+
+.group-desc {
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.65;
+  margin: 6px 0 10px;
+}
+
+.group-foot {
+  display: flex;
+  gap: 8px;
+  padding: 12px 0 12px;
+  border-top: 1px solid var(--border);
+}
+
+.dir-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-top: 1px solid var(--border);
+}
+
+.dir-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 失效图书清单（设置页的「清理失效图书」）。最多 50 行，所以给它自己的滚动区，
+   否则一个能装几千本书的书库会把设置页撑到滚不完。
+   书名与路径左右分栏：路径是给「是不是移动硬盘没插」这个判断用的，要能一眼扫过去。 */
+.missing-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.missing-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.missing-title {
+  flex: none;
+  max-width: 45%;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.missing-path {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl; /* 路径太长时留住**末尾**（文件名比盘符有用） */
+  text-align: left;
+}
+
+/* 状态小标签（设置页里「Calibre 缺失」这类）。
+   用强调色而不是新加一个「警告色」—— 一个标签不值得往 5 个主题块里各塞一套令牌，
+   而且这个提示的语义本来就是「有件事要你知道」，不是「出错了」。 */
+.pill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.field {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.group > .field:first-child {
+  border-top: none;
+}
+
+.field label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  margin-bottom: 9px;
+}
+
+.field label b {
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.seg::-webkit-scrollbar {
+  display: none;
+}
+
+.seg button {
+  flex: 1 0 auto;
+  min-width: 52px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.seg button[data-on='true'] {
+  background: var(--thumb);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+
+/* 主题色板（Apple Books 的 Aa 面板同款） */
+.swatches {
+  display: grid;
+  /* 用 grid 定列数，**不**用 flex：flex 单行不换行，
+     7 颗 27px 圆点加 6 道 12px 间距 = 261px，抽屉实得宽度装不下，
+     最右两颗被裁到边线外（用户报的就是这个，加「石墨」之前 6 颗是 222px，正好卡住）。
+     grid 的 1fr 按实得宽度自动收窄，任何窗口宽度都不会再溢出。
+     列数要跟着主题数量走 —— 现在是 7 个。 */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 9px;
+  /* 封顶：不封顶的话 1fr 会把圆点重新撑回 27px 上下，等于没缩。
+     210px → 每颗 22.3px，比原来的 27px 小一圈，正是要的效果。 */
+  max-width: 210px;
+}
+
+.swatch {
+  /* 尺寸交给 grid 的列宽（1fr），自己只负责**保持正圆**。
+     这样以后再加主题只要改列数，不会重现「越加越宽、挤出边线」。 */
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  align-self: center;
+  border-radius: 50%;
+  /* 发丝线用 inset box-shadow，**不用 border**。
+     border 会把圆环画在背景**之外**（背景只填到 padding box），
+     于是圆周上出现一圈「只有半透明环、没有底色」的带子 ——
+     在深色抽屉底上就是一圈脏灰，放大 12 倍一眼可见（用户报的就是这个）。
+     inset 环与背景同层，外缘只做一次抗锯齿，边缘就干净了。
+     尺寸不受影响：全局是 border-box。 */
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.swatch:hover {
+  transform: scale(1.07);
+}
+
+/* 选中态要在保留内环的前提下叠加外环，否则会把发丝线整个覆盖掉 */
+.swatch[data-on='true'] {
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 0 0 2px var(--group-bg),
+    0 0 0 4px var(--accent-ink, var(--accent));
+}
+
+/* ⚠️ 斜分渐变要留 1px 过渡带。
+   写成硬色标（`#fff 0 50%, #1c1c1e 50% 100%`）时，浏览器把 45° 斜边当成
+   逐像素的硬判定 —— 边缘是一道没有抗锯齿的阶梯，22px 大小下肉眼就是毛边。
+   给它 1px 的过渡，光栅器才会做插值。 */
+.swatch[data-swatch='auto'] {
+  background: linear-gradient(
+    135deg,
+    #ffffff 0 calc(50% - 0.5px),
+    #1c1c1e calc(50% + 0.5px) 100%
+  );
+}
+
+.swatch[data-swatch='light'] {
+  background: #ffffff;
+}
+
+.swatch[data-swatch='dark'] {
+  background: #1c1c1e;
+}
+
+/* 石墨取它的**纸色**（不是外壳色）—— 深灰纸才是这个主题的特征，
+   跟隔壁的夜间 #1c1c1e 并排时也分得开 */
+.swatch[data-swatch='graphite'] {
+  background: #3b3b3b;
+}
+
+.swatch[data-swatch='sepia'] {
+  background: #f4ecd8;
+}
+
+.swatch[data-swatch='green'] {
+  background: #dfead9;
+}
+
+/* 「自定义」那一格直接画用户当前的配色（真正的色值由组件内联给出），
+   这里只留一个兜底渐变，免得没有内联样式时它是一片白。
+   过渡带同样留 1px —— 详见 .swatch[data-swatch='auto'] 上面的说明 */
+.swatch[data-swatch='custom'] {
+  background: linear-gradient(
+    135deg,
+    #f4ecd8 0 calc(50% - 0.5px),
+    #4a3f35 calc(50% + 0.5px) 100%
+  );
+}
+
+/* ---------- 自定义配色 ---------- */
+
+/* 缩进 + 一道竖线：它是「主题」这一项的展开，不是并列的第七个设置 */
+.custom-colors {
+  margin: 0 0 4px 11px;
+  padding-left: 11px;
+  border-left: 2px solid var(--border-strong);
+}
+
+.custom-colors > .field:first-child {
+  border-top: none;
+}
+
+/* 等分网格，不用 flex + 固定尺寸：
+   8 个色块要在一行里排开，用 flex 就得赌「可用宽度 ≥ 8×24 + 7×gap」，
+   抽屉一改宽、或者哪天真加了第 9 个预设，就会静默换行把面板顶下去。
+   用 grid 则无论可用宽度多少都恒为一行，尺寸自己分。 */
+.paper-presets {
+  display: grid;
+  /* 用 grid 定列数而不是 flex-wrap：抽屉实得宽度只有 217px，
+     flex 会在某一行悄悄换行、把面板撑破（实测溢出 81px 被裁）。
+     列数要跟着预设数量走 —— 现在是 8 颗。 */
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  /* 封顶：.paper-dot 是 width:100% + aspect-ratio:1，方块边长**跟着容器走**。
+     设置页改成全宽后，不封顶的话 8 颗会被撑成 100px 见方的巨块。
+     240px → 每颗 25px，与抽屉里的观感一致，也与 .swatches 的 210px 同量级。 */
+  max-width: 240px;
+}
+
+.paper-dot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.paper-dot:hover {
+  transform: scale(1.08);
+}
+
+.paper-dot[data-on='true'] {
+  box-shadow:
+    0 0 0 2px var(--group-bg),
+    0 0 0 4px var(--accent-ink, var(--accent));
+}
+
+.color-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 选择器要压过 `.field label`（0,1,1），所以写成两段 */
+.field .color-field {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.color-field-label {
+  width: 30px;
+  flex: none;
+}
+
+/* 原生取色器在 Windows 上长得跟这套界面完全不搭，但它的取色对话框好用、
+   还能吸屏幕上的颜色 —— 所以留着它，只把它压成一个能点的色块 */
+.color-chip {
+  position: relative;
+  width: 34px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.color-chip input[type='color'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.field .color-field code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 11px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--seg-bg);
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+/* 双页对开在滚动模式下是**禁用**而不是隐藏的 —— 得有肉眼可见的弱化，
+   否则「点了没反应」和「坏了」在界面上长得一样 */
+.switch:disabled {
+  opacity: 0.5;
+}
+
+.switch em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.switch-dot {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.16s ease;
+}
+
+.switch-dot::after {
+  content: '';
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease;
+}
+
+.switch[data-on='true'] {
+  border-color: var(--accent-ink, var(--accent));
+}
+
+.switch[data-on='true'] .switch-dot {
+  background: var(--accent);
+}
+
+.switch[data-on='true'] .switch-dot::after {
+  transform: translateX(11px);
+  background: #fff;
+}
+
+/* 预览卡：形状归主题管，颜色一个字都不掺 —— 
+   否则它就不是「你将得到的那张纸」了 */
+.ink-preview {
+  padding: 13px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.ink-preview p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.9;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.ink-candidates {
+  display: flex;
+  gap: 8px;
+}
+
+/* 三颗建议本身就是预览 —— 用「候选字色」画在「当前纸色」上 */
+.ink-cand {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 9px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.ink-cand:hover {
+  transform: translateY(-1px);
+}
+
+.ink-cand[data-on='true'] {
+  box-shadow: 0 0 0 2px var(--accent-ink, var(--accent));
+}
+
+/* 当前配色不合格时，把「推荐」标成「点我」 */
+.ink-cand[data-flag='fix'] {
+  border-color: var(--accent-ink, var(--accent));
+  border-style: dashed;
+}
+
+.ink-cand-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ink-cand-ratio {
+  font-size: 11px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.field label b[data-level='bad'],
+.field label b[data-level='weak'] {
+  text-decoration: underline dotted var(--fg-faint);
+  text-underline-offset: 3px;
+}
+
+.ink-warn {
+  margin: 10px 0 2px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.ink-warn[data-level='tight'],
+.ink-warn[data-level='weak'] {
+  border-left-color: var(--fg-faint);
+  background: var(--hover);
+  color: var(--fg-muted);
+}
+
+.ink-warn-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.ink-warn-actions button {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--group-bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.ink-hint {
+  margin: 9px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--fg-faint);
+}
+
+/* 版面宽度的实测读数（复用 .ink-hint 的观感，只收紧一点上边距） */
+.measure-hint {
+  margin-top: 7px;
+}
+
+input[type='range'] {
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent-ink, var(--accent));
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 滑杆下面的小字。滑杆右边那个 `<b>` 只放得下一个数（"起手速度 70"），
+   说不清"70 是什么手感"—— 手感那半句放这里，占满一整行。 */
+.sld-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-faint);
+}
+
+select {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.2 5 5l4-3.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 9px 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  font-size: 13px;
+}
+
+select:focus {
+  border-color: var(--accent-ink, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---------- 空态 / 轻提示 ---------- */
+
+.empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--fg-faint);
+  text-align: center;
+  padding: 40px;
+}
+
+.empty h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+
+.empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  max-width: 420px;
+  color: var(--fg-muted);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 100;
+  padding: 9px 16px;
+  border-radius: 8px;
+  background: var(--toast-bg);
+  color: var(--toast-fg);
+  font-size: 12.5px;
+  max-width: 70vw;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.26);
+  animation: toast-in 0.18s ease;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, 8px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+/* ---------- PDF ---------- */
+
+.pdf-stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.pdf-stage[data-flow='scroll'] {
+  display: block;
+}
+
+.pdf-spread {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  max-height: 100%;
+}
+
+.pdf-page {
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+.pdf-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+
+/* ---------- 漫画（CBZ / CBR） ---------- */
+
+.comic-stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.comic-stage[data-flow='scroll'] {
+  display: block;
+}
+
+/* 滚动模式：一路往下排。
+   刻意**不做**虚拟化 —— 漫画一话通常几十页，全部 DOM 就位反而让滚动更顺；
+   而长条漫前后两页能差几十倍高，「按页号乘固定高度」那种虚拟化一定算歪。 */
+.comic-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.comic-slot {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.comic-slot img,
+.comic-page img {
+  display: block;
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 22px rgba(0, 0, 0, 0.12);
+  /* 漫画页是图片：拖出去、或者被长按划出一片蓝底，都是纯粹的误操作 */
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.comic-slot img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 分页：一屏一页（或对开两页）。
+   高度链要一路确定到 img，`object-fit: contain` 才算得对，
+   所以这里是 height: 100%（不是 max-height，百分比 max-height 在这种
+   flex 嵌套里算不出确定值，会退化成图片原始大小然后溢出）。 */
+.comic-spread {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* 日漫：第一页在右边。只翻左右顺序，内容一个像素都不动 */
+.comic-spread[data-rtl='true'] {
+  flex-direction: row-reverse;
+}
+
+.comic-page {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.comic-page img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ---------- 全文搜索 ---------- */
+
+.search-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  /* min-height:0 是让下面 .hit-list 的 overflow 能生效的关键：
+     flex 子项默认 min-height:auto，会被内容顶高、永远滚不起来 */
+  min-height: 0;
+}
+
+.search-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 26px 12px;
+}
+
+/* 这一页搜索框是主角，铺满整行；书库那页它是配角，只占 190px */
+.search-bar .search {
+  flex: 1;
+  width: auto;
+}
+
+/* 提交按钮。检索**只在按下它（或回车）之后才开始** —— 边打边搜要在中途白查好几遍，
+   每遍都得扫一遍索引，用户感觉到的就是打字卡。
+   min-width 是为了「搜索」↔「搜索中…」来回切的时候按钮宽度不跳。 */
+.search-go {
+  flex: none;
+  min-width: 76px;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.search-go:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.search-go:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 改成提交制之后，还没查过的时候整页是空的 —— 这行字在那儿接着用户 */
+.search-tip {
+  flex: none;
+  margin: 0;
+  padding: 0 26px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--fg-faint);
+}
+
+.search-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-actions {
+  display: flex;
+  gap: 10px;
+}
+
+/* .empty 天生 height:100%，放进这个纵向 flex 里会把列表挤没 */
+.search-view .empty {
+  flex: 1;
+  height: auto;
+}
+
+.hit-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 26px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.hit:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+
+.hit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+/* 书名与作者都可收缩：长书名自己截断，不许把两个标签顶出卡片 */
+.hit-title,
+.hit-author {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hit-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.hit-author {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.hit-tag {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--seg-bg);
+}
+
+/* 两个标签一起靠右 —— 加在第一个上，就把两个都推过去了 */
+.hit-tag:first-of-type {
+  margin-left: auto;
+}
+
+.hit-frag {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-muted);
+  /* 片段够读就行，两行封顶；不然一本命中多处的书会占满整屏 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hit-frag mark {
+  background: var(--accent-soft);
+  color: var(--accent-ink, var(--accent));
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* ---------- 划词释义卡 ---------- */
+
+.dict-card {
+  position: fixed;
+  z-index: 30;
+  width: 340px;
+  /* 一个高度上限，**由卡片自己滚**。
+     装了多部词典时卡片是「一叠」（每部一块），如果让每个 .dict-body 各自限高，
+     三块就是三个独立的滚动区、还能叠出 3 个屏高 —— 那是没法用的。
+     一个滚动区管到底，1 部和 N 部长得一样。 */
+  max-height: 62vh;
+  overflow-y: auto;
+  /* 选区一般落在纸张中间，所以卡片底部压在选区上方 10px（见 ReaderView 里的 top 计算） */
+  transform: translate(-50%, -100%);
+  padding: 12px 14px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1), 0 14px 36px rgba(0, 0, 0, 0.18);
+  color: var(--fg);
+  text-align: left;
+}
+
+.dict-card[data-below='true'] {
+  transform: translate(-50%, 0);
+}
+
+.dict-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.dict-word {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dict-phon {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
+
+/* 关闭按钮吃掉右侧剩余空间，永远贴在最右边 */
+.dict-close {
+  flex: none;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.dict-close:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* 一部词典一块。装了多部词典时，卡片是「一叠」而不是「一条」，
+   所以块与块之间要能把边界看出来（虚线分隔，不加边框盒子，免得卡片太吵） */
+.dict-block + .dict-block {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.dict-block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-bottom: 3px;
+}
+
+/* 词典真正的词条（与用户划的词不同时才出现，比如 running → run） */
+.dict-lex {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 书名推到最右边，字号最小 —— 它是「出处」，不是内容 */
+.dict-book {
+  margin-left: auto;
+  flex: none;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.dict-note {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--fg-faint);
+}
+
+/* 释义是多行纯文本（带词性、专业分类、相关词组），所以用 pre 保结构。
+   限高交给 .dict-card 统一管（见那里的注释），这里只管「别撑破宽度」。 */
+.dict-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  color: var(--fg);
+}
+

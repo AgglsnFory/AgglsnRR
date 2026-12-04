@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { Book, Tag } from './api'
 import { INDEXED_EXTENSIONS, api, isReadable } from './api'
@@ -118,6 +119,62 @@ export default function App() {
     setTags(tagList)
     setNoteCount(counts.total)
   }, [])
+
+  /**
+   * 拖进窗口 / 系统里双击 .epub 打开的文件，统一走这一条路入库。
+   *
+   * 后端已经把三条入口（拖拽、命令行参数、macOS 的 RunEvent::Opened）
+   * 汇成一个 `open-files` 事件 + 一份冷启动待处理队列，这里只管消费。
+   * 入库沿用 `addBookFiles`（与「添加图书」按钮同一套去重和元数据规则），
+   * 所以同一个文件拖两次不会变成两本。
+   */
+  const addOpenedPaths = useCallback(
+    async (paths: string[]) => {
+      if (!paths.length) return
+      const files = paths.filter((p) => {
+        const lower = p.toLowerCase()
+        return INDEXED_EXTENSIONS.some((ext) => lower.endsWith(`.${ext}`))
+      })
+      if (!files.length) {
+        notify(paths.length === 1 ? '这个文件格式暂不支持' : '这些文件格式暂不支持')
+        return
+      }
+      try {
+        const summary = await api.addBookFiles(files)
+        await refresh()
+        const extra = summary.failed ? `，另有 ${summary.failed} 个没能加进来` : ''
+        notify(`已加入 ${summary.added} 本${extra}`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : String(e))
+      }
+    },
+    [notify, refresh],
+  )
+
+  useEffect(() => {
+    let alive = true
+    let unlisten: (() => void) | undefined
+
+    // 冷启动：文件关联把应用拉起来时 React 还没挂载，事件已经发完了。
+    // 后端把那一刻的路径攒在 PendingOpenFiles 里，这里来取。
+    void api
+      .drainOpenFiles()
+      .then((paths) => (alive ? addOpenedPaths(paths) : undefined))
+      .catch(() => {})
+
+    // 热运行：再拖一个进来、或应用已经开着时从访达双击
+    void listen<string[]>('open-files', ({ payload }) => {
+      void addOpenedPaths(payload)
+    }).then((fn) => {
+      if (alive) unlisten = fn
+      else fn()
+    })
+
+    return () => {
+      alive = false
+      unlisten?.()
+    }
+  }, [addOpenedPaths])
 
   useEffect(() => {
     refresh().catch((e) => setBootError(e instanceof Error ? e.message : String(e)))

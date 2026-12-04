@@ -3,7 +3,14 @@ import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import { PrefsProvider } from './prefs'
 import { OS } from './platform'
-import './styles.css'
+// 这五份是从原来的单文件 styles.css 按原顺序切开的（V-47）。
+// ⚠️ **import 顺序就是 CSS 的层叠顺序**，调换它们会改变同优先级规则的胜负 ——
+// 要动顺序前先把五份拼回去与 git 里的历史版本比对一遍。
+import './styles/base.css'
+import './styles/chrome.css'
+import './styles/reader.css'
+import './styles/tools.css'
+import './styles/notes.css'
 
 /**
  * 把平台写到 `<html data-os>` 上，让 CSS 也能按平台分样式。
