@@ -4,6 +4,12 @@
 
 类型标记：`Added` 新增 · `Changed` 变更 · `Fixed` 修复 · `Removed` 移除 · `Security` 安全。
 
+## [0.1.3] - 2026-12-05
+
+### Fixed
+- 修复「恢复默认窗口大小」在 Retina（2x）屏上只恢复到一半尺寸的问题：窗口几何统一按逻辑点保存与恢复。
+- 修复部分 EPUB 的章标题与正文一样大：目录文字与正文标题的匹配放宽（差几个字、带卷名前缀也能认出），目录对不上时用 `h1~h3` 兜底。
+
 ## [0.1.2] - 2026-12-04
 
 ### Added
@@ -53,7 +59,8 @@
 - 跨章页码连续、双页对开奇偶页定位。
 - 章节标题在标题样式较弱的书中被正文反超 —— 按目录文字定位标题并兜底放大加粗，仅对「我的格式」生效。
 
-[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.2...main
+[未发布]: https://gitee.com/youngfuyi/agglsnread/compare/v0.1.3...main
+[0.1.3]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.3
 [0.1.2]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.2
 [0.1.1]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.1
 [0.1.0]: https://gitee.com/youngfuyi/agglsnread/releases/tag/v0.1.0
