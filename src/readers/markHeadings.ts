@@ -39,6 +39,28 @@ export const HEADING_BLOCK_CLASS = 'reader-heading-block'
 const norm = (s: string) => s.replace(/\s+/g, '')
 
 /**
+ * 目录文字 ↔ 正文标题的匹配。精确相等优先，对不上时放宽一档。
+ *
+ * 目录的 label 与正文标题常常差几个字（目录「第一章 故事会」，正文
+ * 「第一章 故事会（上）」；或目录带卷名前缀，正文只写章名）。只做全等会
+ * 一个都命中不了，标题就跟正文一样大 —— 0.1.2 报的就是这个。
+ * 放宽时限制长度差 ≤ 8 个字、元素本身不超过 80 字，免得把整段正文当标题。
+ */
+export function matchesHeadingText(text: string, wanted: Set<string>): boolean {
+  if (!text || text.length > 80) return false
+  if (wanted.has(text)) return true
+  return [...wanted].some((label) => {
+    if (Math.abs(text.length - label.length) > 8) return false
+    return (
+      text.startsWith(label) ||
+      text.endsWith(label) ||
+      label.startsWith(text) ||
+      label.includes(text)
+    )
+  })
+}
+
+/**
  * 在当前章的文档里给标题打标记。
  *
  * @param doc     foliate 一个 content 的 document（一章一个）
@@ -55,7 +77,14 @@ export function markHeadings(doc: Document, labels: string[]): void {
   // 目录页本身会列出所有章名（庆余年卷目录里一堆「第一章 故事会」链接），
   // 那些是 <a> 里的文字，不是标题 —— 排除掉，否则翻到目录页会把条目全放大。
   const all = Array.from(body.querySelectorAll('*')).filter((el) => !el.closest('a'))
-  const matched = all.filter((el) => wanted.has(norm(el.textContent ?? '')))
+  let matched = all.filter((el) => matchesHeadingText(norm(el.textContent ?? ''), wanted))
+
+  // 目录完全对不上（或这本书压根没目录）时，至少认真正的 h1~h3。
+  // 它们本来就该是标题，不能因为转换工具把 label 改了就一并退化成正文。
+  if (!matched.length) {
+    matched = all.filter((el) => /^H[123]$/.test(el.tagName))
+  }
+
   // 只保留「最小」元素：后代里没有其它命中项的。这样庆余年会落到最内层的
   // span.bold，而不是把它外层的 span.calibre2 / p 一起算进来（避免 em 叠加放大）。
   const minimal = matched.filter((el) => !matched.some((other) => other !== el && el.contains(other)))

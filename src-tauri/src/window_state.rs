@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+};
 
 const FILE: &str = "window-state.json";
 pub const DEFAULT_WIDTH: u32 = 1280;
@@ -63,16 +65,29 @@ fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
     v.clamp(lo, hi.max(lo))
 }
 
-/// 从窗口当前状态抄一份。最大化时记的是**最大化之前**的那份几何 ——
-/// 否则「还原」之后窗口会大得离谱，而且下次启动直接又因为 maximized=true 撑满屏。
+/**
+ * 物理像素 → 逻辑点。
+ *
+ * ⚠️ tauri.conf.json 里的 `width: 1280` 是**逻辑点**，而 `inner_size()` 返回的
+ * 是**物理像素**。在 2x 屏上 1280 逻辑点 = 2560 物理像素 —— 0.1.2 的「恢复默认
+ * 大小」就是错把 1280 当物理像素传进 `set_size()`，结果窗口只有半个那么大。
+ * 所以这里统一用**逻辑点**存、用 LogicalSize 还回去，跨显示器缩放因子也才对。
+ */
+fn to_logical(px: u32, scale: f64) -> u32 {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    clamp((px as f64 / s).round() as u32, MIN_WIDTH, 8192)
+}
+
+/// 从窗口当前状态抄一份（尺寸一律存逻辑点）。
 fn from_window(win: &WebviewWindow) -> Bounds {
     let size = win.inner_size().unwrap_or_else(|_| PhysicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
+    let scale = win.scale_factor().unwrap_or(1.0);
     let pos = win.outer_position().ok();
     Bounds {
         x: pos.map(|p| p.x),
         y: pos.map(|p| p.y),
-        width: clamp(size.width, MIN_WIDTH, 8192),
-        height: clamp(size.height, MIN_HEIGHT, 8192),
+        width: to_logical(size.width, scale),
+        height: to_logical(size.height, scale),
         // 最大化状态由 `WindowEvent` 里的 Resized 顺手清掉：
         // 这里拿 is_maximized() 会把「最大化时的尺寸」当成普通尺寸记住
         maximized: false,
@@ -151,8 +166,10 @@ impl Tracker {
             if let Ok(Some(monitor)) = win.current_monitor() {
                 let ms = monitor.size();
                 let mp = monitor.position();
-                b.width = clamp(b.width, MIN_WIDTH, ms.width.max(MIN_WIDTH));
-                b.height = clamp(b.height, MIN_HEIGHT, ms.height.max(MIN_HEIGHT));
+                let scale = monitor.scale_factor();
+                // 显示器尺寸是物理像素，存的是逻辑点，先换算再夹
+                b.width = clamp(b.width, MIN_WIDTH, to_logical(ms.width, scale).max(MIN_WIDTH));
+                b.height = clamp(b.height, MIN_HEIGHT, to_logical(ms.height, scale).max(MIN_HEIGHT));
                 if let (Some(x), Some(y)) = (b.x, b.y) {
                     let right = mp.x + ms.width as i32;
                     let bottom = mp.y + ms.height as i32;
@@ -160,7 +177,7 @@ impl Tracker {
                     b.y = Some(y.clamp(mp.y, (bottom - 120).max(mp.y)));
                 }
             }
-            let _ = win.set_size(PhysicalSize::new(b.width, b.height));
+            let _ = win.set_size(LogicalSize::new(b.width, b.height));
             if let (Some(x), Some(y)) = (b.x, b.y) {
                 let _ = win.set_position(PhysicalPosition::new(x, y));
             }
@@ -184,8 +201,9 @@ impl Tracker {
                 if let Ok(true) = win_for_events.is_maximized() {
                     b.maximized = true;
                 } else {
-                    b.width = clamp(size.width, MIN_WIDTH, 8192);
-                    b.height = clamp(size.height, MIN_HEIGHT, 8192);
+                    let scale = win_for_events.scale_factor().unwrap_or(1.0);
+                    b.width = to_logical(size.width, scale);
+                    b.height = to_logical(size.height, scale);
                     b.maximized = false;
                 }
                 drop(b);
@@ -213,7 +231,7 @@ impl Tracker {
             .ok_or_else(|| "找不到主窗口".to_string())?;
         let _ = win.unmaximize();
         let _ = win.unminimize();
-        let _ = win.set_size(PhysicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
+        let _ = win.set_size(LogicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
         let _ = win.center();
 
         let mut b = self.bounds.lock().unwrap_or_else(|p| p.into_inner());
@@ -280,5 +298,13 @@ mod tests {
     fn clamp_keeps_sane_bounds() {
         assert_eq!(clamp(10, MIN_WIDTH, 8192), MIN_WIDTH);
         assert_eq!(clamp(99999, MIN_WIDTH, 8192), 8192);
+    }
+
+    /// 回归：0.1.2 把 1280 当物理像素，在 2x 屏上窗口只有半个大。
+    #[test]
+    fn logical_size_is_scale_independent() {
+        assert_eq!(to_logical(2560, 2.0), DEFAULT_WIDTH);
+        assert_eq!(to_logical(1280, 1.0), DEFAULT_WIDTH);
+        assert_eq!(to_logical(1920, 1.5), 1280);
     }
 }

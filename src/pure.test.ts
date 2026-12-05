@@ -4,6 +4,7 @@ import { renderAnnotations } from './exportAnnotations'
 import { FLIP_EASE_DEFAULT, flipEase, flipFeel, flipProgress, flipTimeAt } from './flipEase'
 import { compareBooks, normalizeLibrarySort } from './librarySort'
 import { pageNoOffset } from './readers/bookFrame'
+import { matchesHeadingText } from './readers/markHeadings'
 
 /**
  * 这批测试只挑**不碰 DOM、不碰 Tauri** 的纯函数。
@@ -93,6 +94,21 @@ describe('书库排序', () => {
     const rows = [book(1), book(2, { author: '鲁迅' }), book(3, { author: '巴金' })]
     const sorted = [...rows].sort((a, b) => compareBooks(a, b, 'author'))
     expect(sorted.at(-1)?.id).toBe(1)
+  })
+})
+
+describe('章标题匹配 matchesHeadingText', () => {
+  const labels = new Set(['第一章故事会', '第二章春风'])
+
+  it('精确相等与差几个字都要命中', () => {
+    expect(matchesHeadingText('第一章故事会', labels)).toBe(true)
+    expect(matchesHeadingText('第一章故事会（上）', labels)).toBe(true)
+    expect(matchesHeadingText('第一卷第一章故事会', labels)).toBe(true)
+  })
+
+  it('长段落不能误判成标题', () => {
+    expect(matchesHeadingText('第一章故事会这一章讲的是一些很长的正文内容，它绝不应该被当成标题来放大加粗显示。', labels)).toBe(false)
+    expect(matchesHeadingText('第三章 somewhere else', labels)).toBe(false)
   })
 })
 

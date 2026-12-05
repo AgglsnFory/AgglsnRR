@@ -62,11 +62,46 @@ npm run build:update -- --manifest-only
 
 在 Gitee 创建一个新 Release，标签与版本一致，然后上传：
 
-- `src-tauri/target/release/latest.json`
+- `latest.json`：清单
 - 清单中 `platforms` 用到的所有更新包（例如 `AgglsnRR.app.tar.gz`）
 - 可选：普通 `.dmg` / `.exe` / `.msi`，供没有自动更新清单时手动下载
 
 `.sig` 的内容已经写入 `latest.json`，不需要单独上传。**不要只上传 `.app` 或 `.dmg`。** 一键更新依赖 `latest.json` 和签名的更新包。
+
+⚠️ 合并双平台清单时，`darwin-aarch64` 的签名必须来自**本次 Mac 构建**生成的 `latest.json`，`windows-x86_64` 必须来自**本次 Windows 构建**的清单。抄旧版本的条目会让客户端报 `The signature verification failed` —— 0.1.2 已经踩过一次。
+
+### 自动上传（推荐）
+
+把两台机器构建出的文件放进同一个目录，例如：
+
+```text
+/Volumes/MyFILES/WorkBuddyOthers/AgglsnRR/待上传Gitee/
+```
+
+目录里应有 `latest.json`、清单里引用的所有更新包，以及带版本号的 `.dmg` / `.msi` / `.exe`。
+
+Gitee 令牌（需要 `repo` 权限）二选一：
+
+```bash
+# ① 环境变量
+export GITEE_TOKEN='你的令牌'
+
+# ② 或写进文件（推荐；权限 600，别提交）
+umask 077
+printf '%s' '你的令牌' > ~/.gitee-token
+```
+
+然后：
+
+```bash
+# 先只检查：验签、核对版本号、列待上传文件，不碰线上
+npm run release:upload -- --dir /Volumes/MyFILES/WorkBuddyOthers/AgglsnRR/待上传Gitee --dry-run
+
+# 确认没问题再真正上传
+npm run release:upload -- --dir /Volumes/MyFILES/WorkBuddyOthers/AgglsnRR/待上传Gitee
+```
+
+脚本会先用应用内置公钥验证每个平台的签名与对应安装包匹配、并检查签名里的 `version` 与清单版本一致；发现旧签名就整批中止。上传时会**先删同名旧附件再传新的**（否则线上会同时留两份 `latest.json`），最后拉一次线上清单核对。
 
 ## 5. 验证
 

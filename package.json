@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "release:upload": "node scripts/upload-release.mjs",
     "build:update": "node scripts/build-update.mjs",
     "tauri": "tauri"
   },
