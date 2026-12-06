@@ -17,7 +17,7 @@ import type { UpdateInfo, UpdateProgress } from '../api'
  * 书卡右键菜单（.ctx-veil / .ctx-menu）一致。
  */
 
-const VERSION = '0.1.3'
+const VERSION = '0.1.4'
 const REPO = 'https://gitee.com/youngfuyi/agglsnread'
 const ISSUES = `${REPO}/issues`
 const MAIL = 'mailto:agglsn@163.com?subject=AgglsnRR%20%E5%8F%8D%E9%A6%88'
