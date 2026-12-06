@@ -106,6 +106,11 @@ describe('章标题匹配 matchesHeadingText', () => {
     expect(matchesHeadingText('第一卷第一章故事会', labels)).toBe(true)
   })
 
+  it('目录里没有的章号也能兜底认出来', () => {
+    expect(matchesHeadingText('第六十六章初见言冰云', new Set())).toBe(true)
+    expect(matchesHeadingText('第一卷在澹州', new Set())).toBe(true)
+  })
+
   it('长段落不能误判成标题', () => {
     expect(matchesHeadingText('第一章故事会这一章讲的是一些很长的正文内容，它绝不应该被当成标题来放大加粗显示。', labels)).toBe(false)
     expect(matchesHeadingText('第三章 somewhere else', labels)).toBe(false)

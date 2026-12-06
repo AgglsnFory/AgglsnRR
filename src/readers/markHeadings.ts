@@ -46,9 +46,15 @@ const norm = (s: string) => s.replace(/\s+/g, '')
  * 一个都命中不了，标题就跟正文一样大 —— 0.1.2 报的就是这个。
  * 放宽时限制长度差 ≤ 8 个字、元素本身不超过 80 字，免得把整段正文当标题。
  */
+/** 「第×章 …」这类章标题的通用形状。目录对不上时靠它兜底。 */
+const CHAPTER_LIKE = /^第[〇零一二三四五六七八九十百千两0-9]+[章节回部篇卷集][^\s，。；：、！？]{0,24}$/
+
 export function matchesHeadingText(text: string, wanted: Set<string>): boolean {
   if (!text || text.length > 80) return false
   if (wanted.has(text)) return true
+  // 章号形状的文本一律认：庆余年这种书的目录只列了 51 条，
+  // 正文里「第六十六章 初见言冰云」根本不在目录里，只靠目录永远认不出来。
+  if (CHAPTER_LIKE.test(text)) return true
   return [...wanted].some((label) => {
     if (Math.abs(text.length - label.length) > 8) return false
     return (
@@ -76,7 +82,12 @@ export function markHeadings(doc: Document, labels: string[]): void {
 
   // 目录页本身会列出所有章名（庆余年卷目录里一堆「第一章 故事会」链接），
   // 那些是 <a> 里的文字，不是标题 —— 排除掉，否则翻到目录页会把条目全放大。
-  const all = Array.from(body.querySelectorAll('*')).filter((el) => !el.closest('a'))
+  // ⚠️ 必须排除 <head>：它的 textContent 就是书名，而书名恰好也是目录的第一项，
+  // 以前会把 <head> 当成「标题」打标；这会儿若它成了唯一命中项，真正的章标题
+  // 反而因为走了「一条都没命中才用 h1~h3」的分支而被漏掉。
+  const all = Array.from(body.querySelectorAll('*')).filter(
+    (el) => !el.closest('a, head, title, style, script'),
+  )
   let matched = all.filter((el) => matchesHeadingText(norm(el.textContent ?? ''), wanted))
 
   // 目录完全对不上（或这本书压根没目录）时，至少认真正的 h1~h3。
