@@ -70,6 +70,8 @@ npm run build:update -- --manifest-only
 
 ⚠️ 合并双平台清单时，`darwin-aarch64` 的签名必须来自**本次 Mac 构建**生成的 `latest.json`，`windows-x86_64` 必须来自**本次 Windows 构建**的清单。抄旧版本的条目会让客户端报 `The signature verification failed` —— 0.1.2 已经踩过一次。
 
+⚠️ 合并是**一个 JSON 对象**里放两个 `platforms` 条目，**不是把两份 `latest.json` 首尾拼在一起**。拼起来会变成两个 JSON 对象，客户端解析报 `Extra data`，检查更新直接失败并降级成「打开 releases 页」在浏览器下载 —— 0.1.4 已经踩过一次。
+
 ### 自动上传（推荐）
 
 把两台机器构建出的文件放进同一个目录，例如：
