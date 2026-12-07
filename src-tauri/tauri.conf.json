@@ -43,32 +43,32 @@
     "fileAssociations": [
       {
         "ext": ["epub", "mobi", "azw3", "azw", "prc", "fb2"],
-        "name": "AgglsnRR 电子书",
-        "description": "用 AgglsnRR 打开电子书",
+        "name": "AgglsnRR Ebook",
+        "description": "Open ebook with AgglsnRR",
         "role": "Viewer"
       },
       {
         "ext": ["pdf"],
         "name": "AgglsnRR PDF",
-        "description": "用 AgglsnRR 打开 PDF",
+        "description": "Open PDF with AgglsnRR",
         "role": "Viewer"
       },
       {
         "ext": ["txt", "md", "markdown", "html", "htm"],
-        "name": "AgglsnRR 纯文本",
-        "description": "用 AgglsnRR 打开文本文件",
+        "name": "AgglsnRR Text",
+        "description": "Open text files with AgglsnRR",
         "role": "Viewer"
       },
       {
         "ext": ["cbz", "cbr"],
-        "name": "AgglsnRR 漫画",
-        "description": "用 AgglsnRR 打开漫画",
+        "name": "AgglsnRR Comic",
+        "description": "Open comic with AgglsnRR",
         "role": "Viewer"
       },
       {
         "ext": ["doc", "docx", "rtf", "odt", "chm", "lit"],
-        "name": "AgglsnRR 待转换文档",
-        "description": "用 AgglsnRR 打开并转换文档",
+        "name": "AgglsnRR Document",
+        "description": "Open and convert documents with AgglsnRR",
         "role": "Viewer"
       }
     ]
