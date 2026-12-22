@@ -1,19 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <rect width="1024" height="1024" rx="224" fill="#F97316"/>
-  <text
-    x="512"
-    y="512"
-    fill="#FFFFFF"
-    stroke="#FFFFFF"
-    stroke-width="12"
-    stroke-linejoin="round"
-    paint-order="stroke fill"
-    font-family="Arial Black, Arial, sans-serif"
-    font-size="470"
-    font-weight="900"
-    text-anchor="middle"
-    dominant-baseline="central"
-    textLength="660"
-    lengthAdjust="spacingAndGlyphs"
-  >Arr</text>
+  <path d="M380.5 643H283.2L269.8 698.5H182.4L286.4 362.1H379.6L483.6 698.5H394.1ZM362.6 570.2 332 449.3 301.7 570.2ZM506.6 454.8H578.5V494.7Q588.9 468.8 599.9 459Q611 449.3 627.2 449.3Q644.2 449.3 664.4 462.1L640.6 528.7Q627 521.8 619.1 521.8Q604 521.8 595.7 536.9Q583.8 558.3 583.8 616.8V698.5H506.6ZM694.4 454.8H766.3V494.7Q776.7 468.8 787.7 459Q798.8 449.3 815 449.3Q832 449.3 852.2 462.1L828.4 528.7Q814.8 521.8 806.9 521.8Q791.8 521.8 783.5 536.9Q771.6 558.3 771.6 616.8V698.5H694.4Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round"/>
 </svg>
